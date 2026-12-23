@@ -558,5 +558,32 @@ assert.equal(ctx.projectDraftDirty({...draft,tapdClear:true},base),true);
     same(ids(ctx.filterAdminProjects(sample,repositories,"","all",1)),["agentflow","web-console","lonely","secret","open-shared"],"all includes restricted and open directory projects");
     ctx.state.authRequired=false;ctx.platformAdmin=undefined;
   }
+  // An already-open member session receives grants and revocations without reloading.
+  {
+    ctx.platformAdmin=false;
+    ctx.state.authRequired=true;
+    ctx.state.currentUser={id:2};
+    ctx.state.projectAdminDetailId='demo';
+    ctx.state.projectAdminTab='repos';
+    const controls=['add','add','edit','delete'].map(action=>({action,matches:()=>false}));
+    const form={dataset:{projectFor:'demo'},classList:{toggle(){}},querySelectorAll(selector){
+      if(selector==='input, select, textarea, button')return controls;
+      return controls.filter(c=>selector.includes('[data-repo-'+c.action+']'));
+    }};
+    const demo={id:'demo',ownerId:1,members:[{userId:2,role:'member'}]};
+    ctx.state.data.projects=[demo];
+    ctx.state.projectDraftFor=null;
+    ctx.renderProjectDetail=()=>ctx.protectProjectSettings(form,false);
+    ctx.renderProjectDetail();
+    assert(controls.every(c=>c.hidden&&c.disabled));
+    for(const [revision,role,expected] of [[1,'member',[true,true,false,false]],[1,'maintainer',[true,true,true,false]],[1,'viewer',[false,false,false,false]],[2,'member',[false,false,false,false]]]){
+      ctx.api=async url=>{
+        assert.equal(url,'/api/projects/demo');
+        return {...demo,members:[{userId:2,role}],permissions:{revision,member:{addRepo:revision===1},maintainer:{addRepo:true,editRepo:true}}};
+      };
+      await ctx.refreshRepoAccess();
+      same(controls.map(c=>!c.hidden&&!c.disabled),expected,role);
+    }
+  }
   console.log("project admin layout passed");
 })().catch(err=>{console.error(err);process.exitCode=1;});

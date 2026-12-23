@@ -332,6 +332,7 @@ function setProjectAdminTab(tab,opt={}){
   if(!PROJECT_ADMIN_TABS.some(t=>t.id===tab))tab='basic';
   if(state.projectAdminDetailId==='new'&&tab!=='basic'){if(!opt.silent)toast('保存项目后可用','warn');return false}
   state.projectAdminTab=tab;
+  if(tab==='repos')void refreshRepoAccess();
   $$('#projectAdminForm [data-pa-panel]').forEach(p=>p.hidden=p.dataset.paPanel!==tab);
   syncProjectAdminTabs();
   if(!opt.silent&&activeViewName()==='projects'){const next=projectAdminHash(state.projectAdminDetailId,tab);if(location.hash!==next)history.replaceState(history.state,'',next)}
@@ -418,6 +419,11 @@ function setProjectAdminColor(color){
 }
 function bindProjectAdminForm(form){
   if(form.dataset.paBound)return;form.dataset.paBound='true';
+  const checkAccess=()=>{
+    if(!document.hidden&&activeViewName()==='projects'&&state.projectAdminTab==='repos')void refreshRepoAccess();
+  };
+  window.addEventListener('focus',checkAccess);
+  window.setInterval(checkAccess,15000);
   form.addEventListener('input',onProjectAdminInput);
   form.addEventListener('change',onProjectAdminInput);
   form.addEventListener('invalid',e=>projectAdminRevealField(e.target),true);
@@ -466,6 +472,7 @@ function renderProjectDetail(opt={}){
     opt.force=true;
   }
   const writable=creating||canManageProjectSettings(saved);
+  if(form.dataset.projectFor!==id&&state.projectAdminTab==='repos')void refreshRepoAccess();
   const mode=creating?'new':writable?'edit':'read';
   const typing=form.dataset.projectFor===id&&form.dataset.mode===mode&&form.contains(document.activeElement)&&document.activeElement!==form;
   if(opt.force||!typing){
@@ -994,4 +1001,31 @@ function applyDelegatedControls(form,p){
     row.querySelectorAll('input,select,button').forEach(enable);
     const opt=row.querySelector('option[value="maintainer"]');if(opt)opt.remove();
   });
+}
+
+// A different session can grant or revoke access after bootstrap.
+let repoAccessRequest=null;
+async function refreshRepoAccess(){
+  const id=state.projectAdminDetailId;
+  const cached=state.data.projects?.find(p=>p.id===id);
+  if(!cached||canManageProjectSettings(cached)||repoAccessRequest===cached)return;
+  repoAccessRequest=cached;
+  try{
+    const fresh=await api('/api/projects/'+encodeURIComponent(id),{silent:true});
+    if(fresh?.id!==id||state.projectAdminDetailId!==id||state.projectAdminTab!=='repos'||
+       !state.data.projects.includes(cached)||repoAccessRequest!==cached)return;
+    if((fresh.permissions?.revision||0)<(cached.permissions?.revision||0))return;
+    if(projectMembershipSignature(fresh)!==projectMembershipSignature(cached)||
+       JSON.stringify(fresh.permissions)!==JSON.stringify(cached.permissions)){
+      adoptProjectRoster(fresh);
+      renderProjectDetail({force:true});
+    }
+  }catch(error){
+    if([403,404].includes(error?.status)&&state.projectAdminDetailId===id&&state.data.projects.includes(cached)){
+      cached.members=[];
+      renderProjectDetail({force:true});
+    }
+  }finally{
+    if(repoAccessRequest===cached)repoAccessRequest=null;
+  }
 }
