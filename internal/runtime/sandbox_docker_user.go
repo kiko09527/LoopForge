@@ -9,6 +9,8 @@ import (
 	goruntime "runtime"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 )
 
 const dockerMappedPasswd = "sandbox-passwd"
@@ -71,4 +73,34 @@ func dockerPasswdWithUser(passwd string, uid, gid int) (string, bool) {
 		passwd += "\n"
 	}
 	return passwd + fmt.Sprintf("%s:!:%d:%d:LoopForge CLI:/tmp:/bin/false\n", name, uid, gid), true
+}
+
+// Rootless Docker maps the daemon owner to UID 0 inside its user namespace.
+// Only use that mapping for an explicitly selected, locally owned Linux socket.
+// Callers preserve non-root image users.
+func dockerWorkspaceUser(ctx context.Context) string {
+	fallback := fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid())
+	host := os.Getenv("DOCKER_HOST")
+	if goruntime.GOOS != "linux" || !strings.HasPrefix(host, "unix:///") || os.Getenv("DOCKER_CONTEXT") != "" {
+		return fallback
+	}
+	info, err := os.Stat(strings.TrimPrefix(host, "unix://"))
+	if err != nil || info.Mode()&os.ModeSocket == 0 {
+		return fallback
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(stat.Uid) != os.Geteuid() {
+		return fallback
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	opts, err := exec.CommandContext(ctx, "docker", "info", "--format", "{{range .SecurityOptions}}{{println .}}{{end}}").Output()
+	if err == nil {
+		for _, option := range strings.Fields(string(opts)) {
+			if option == "name=rootless" {
+				return "0:0"
+			}
+		}
+	}
+	return fallback
 }

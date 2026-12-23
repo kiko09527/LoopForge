@@ -308,7 +308,7 @@ func (s *dockerSandbox) execNetworkIsolated(ctx context.Context, command Command
 		}
 		user, _, _ := strings.Cut(strings.TrimSpace(string(configured)), ":")
 		if user == "" || user == "root" || user == "0" {
-			userSpec = fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid())
+			userSpec = dockerWorkspaceUser(ctx)
 		}
 	}
 	skipStorage := false
@@ -1058,7 +1058,7 @@ func (s *dockerSandbox) start(ctx context.Context, mode dockerStartMode) error {
 		configuredUser := strings.TrimSpace(string(configured))
 		user, _, _ := strings.Cut(configuredUser, ":")
 		if user == "" || user == "root" || user == "0" {
-			configuredUser = fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid())
+			configuredUser = dockerWorkspaceUser(ctx)
 			args = append(args, "--user", configuredUser)
 		}
 		if mappedUser != "" && configuredUser == mappedUser {
