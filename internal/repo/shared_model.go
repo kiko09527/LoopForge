@@ -1,0 +1,117 @@
+package repo
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// SharedModelSettings never contains key material.
+type SharedModelSettings struct {
+	BaseURL  string `json:"baseUrl"`
+	Model    string `json:"model"`
+	Enabled  bool   `json:"enabled"`
+	Revision int64  `json:"revision"`
+}
+
+var sharedModelID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$`)
+
+func (p *FlashRelay) Settings() SharedModelSettings {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.settings
+}
+func (p *FlashRelay) BaseURL() string { return strings.TrimSuffix(p.upstream, "/chat/completions") }
+func (p *FlashRelay) CanEdit(project string, uid int64) bool {
+	if project != p.ProjectID || uid <= 0 {
+		return false
+	}
+	v, ok := p.store.Project(project)
+	return ok && v.ArchivedAt == nil && v.OwnerID == uid && p.allowed(uid)
+}
+func (p *FlashRelay) loadSettings(model string) error {
+	var row platformSettingsRow
+	err := p.store.PlatformSettingsRepo.DB.Where("id = ?", p.rowID()).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		p.settings = SharedModelSettings{Model: model, Enabled: true}
+	} else if err != nil {
+		return err
+	} else if err = p.restoreGateway(row.Payload); err != nil {
+		return err
+	}
+	if p.settings.BaseURL == "" {
+		p.settings.BaseURL = p.BaseURL()
+	}
+	if !sharedModelID.MatchString(p.settings.Model) {
+		return errors.New("invalid shared model ID")
+	}
+	return nil
+}
+func (p *FlashRelay) rowID() string { return "shared-model:" + p.ProjectID }
+func (p *FlashRelay) Save(project string, uid int64, next SharedModelSettings, replacement string) error {
+	if !p.CanEdit(project, uid) || !sharedModelID.MatchString(next.Model) {
+		return errors.New("invalid shared model settings")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.settings.Revision != next.Revision {
+		return errors.New("stale revision")
+	}
+	base, key, sealed, err := p.gateway(next, replacement)
+	if err != nil {
+		return err
+	}
+	next.BaseURL = base
+	next.Revision++
+	payload, err := json.Marshal(storedGateway{next, sealed})
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	row := platformSettingsRow{ID: p.rowID(), Payload: payload, Updated: &now}
+	err = p.store.PlatformSettingsRepo.DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"payload", "updated_at"})}).Create(&row).Error
+	if err == nil {
+		p.settings = next
+		p.upstream = base + "/chat/completions"
+		p.secret = key
+		p.sealed = sealed
+		clear(p.tickets)
+	}
+	return err
+}
+func (p *FlashRelay) Probe(ctx context.Context, next SharedModelSettings, replacement string) bool {
+	p.mu.Lock()
+	base, key, _, err := p.gateway(next, replacement)
+	p.mu.Unlock()
+	if err != nil {
+		return false
+	}
+	model := next.Model
+	if !sharedModelID.MatchString(model) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	body := `{"model":"` + model + `","messages":[{"role":"user","content":"Reply OK"}],"max_tokens":32}`
+	req, err := http.NewRequestWithContext(ctx, "POST", base+"/chat/completions", strings.NewReader(body))
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := p.client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer res.Body.Close()
+	var out struct{ Choices []json.RawMessage }
+	return res.StatusCode == 200 && json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&out) == nil && len(out.Choices) > 0
+}

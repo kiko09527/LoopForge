@@ -163,6 +163,9 @@ type assistantRunnerTurnModel struct {
 
 func (h *assistantHandlers) resolveAssistantTurnModel(ctx context.Context, user domain.User, model, effort string, runner domain.Runner) (string, error) {
 	engine, id := assistantModelEngine(model)
+	if engine == "dsh" && strings.HasPrefix(id, "shared/") && h.repo != nil && h.repo.FlashRelay.Shared(user) {
+		model = "dsh:" + strings.TrimPrefix(id, "shared/")
+	}
 	if runner.ID != "" && runnerHasSeparateLoginModels(engine) {
 		if effort == "" {
 			return model, nil

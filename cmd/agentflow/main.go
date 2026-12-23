@@ -158,7 +158,7 @@ func main() {
 			log.Fatal("shared model requires a token on stdin")
 		}
 		os.Stdin.Close()
-		relay, err := repo.StartFlashRelay(s, os.Getenv("LOOPFORGE_SHARED_BASE_URL"), secret)
+		relay, err := repo.StartFlashRelay(s, os.Getenv("LOOPFORGE_SHARED_BASE_URL"), secret, os.Getenv("LOOPFORGE_SHARED_PROJECT"), os.Getenv("LOOPFORGE_SHARED_MODEL"))
 		if err != nil {
 			log.Fatal(err)
 		}

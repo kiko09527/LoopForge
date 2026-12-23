@@ -310,7 +310,7 @@ func (r *UsersRepo) UpdateUserCredentials(id int64, update UserCredentialUpdate)
 			}
 			return err
 		}
-		credentials := &UsersRepo{deps: &deps{DB: tx}, sharedFlashEnabled: r.sharedFlashEnabled}
+		credentials := &UsersRepo{deps: &deps{DB: tx}, sharedRelay: r.sharedRelay}
 		var err error
 		user, err = credentials.updateUserCredentials(id, update)
 		return err
@@ -403,7 +403,7 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 		return domain.User{}, err
 	}
 	canUseDefault := func(d domain.AssistantDefaults) bool {
-		return user.HasExecutorCredential(d.Executor) || (r.sharedFlashEnabled && !user.Disabled() && d.Executor == "dsh" && d.Model == SharedFlash)
+		return user.HasExecutorCredential(d.Executor) || (r.sharedRelay != nil && !user.Disabled() && d.Executor == "dsh" && r.sharedRelay.Settings().Enabled && d.Model == r.sharedRelay.Settings().Model)
 	}
 	if update.AssistantDefaults != nil {
 		if !canUseDefault(*update.AssistantDefaults) {

@@ -28,6 +28,7 @@ const assistantDefaultModel = "default"
 const assistantChatDefaultModel = assistantSponsoredModel
 
 type assistantModel struct {
+	Shared  bool     `json:"shared,omitempty"`
 	ID      string   `json:"id"`
 	Name    string   `json:"name"`
 	Family  string   `json:"family"`
@@ -347,6 +348,20 @@ func (h *assistantHandlers) models(c *gin.Context) {
 			}
 		}
 		models, pending := assistantEngineModels(c.Request.Context(), user, runnerLogin)
+		if relay := h.repo.FlashRelay; relay != nil && !designer && c.Query("schedule") != "1" {
+			config := relay.Settings()
+			if config.Enabled {
+				if relay.Shared(user) {
+					for i, m := range models {
+						if m.Engine == "dsh" {
+							models[i].Shared = true
+						}
+					}
+				} else if user.HasExecutorCredential("dsh") {
+					models = append(models, assistantModel{ID: "dsh:shared/" + config.Model, Name: config.Model, Family: "deepseek", Engine: "dsh", Shared: true})
+				}
+			}
+		}
 		catalog.Models = append(catalog.Models, models...)
 		catalog.CursorModelsPending = pending
 		if designer {

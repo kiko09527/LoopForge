@@ -112,7 +112,7 @@ type TasksRepo struct {
 
 // UsersRepo owns users and their saved credentials.
 type UsersRepo struct {
-	sharedFlashEnabled bool
+	sharedRelay *FlashRelay
 	*deps
 	gitHTTPHosts *GitHTTPHostTrustRepo
 	// keyring seals Bot credentials; installed by SetCredentialKeyring.

@@ -751,10 +751,12 @@ export default function App() {
   const pinnedExecutor = lockedExecutorId
     ? EXECUTORS.find((item) => item.id === lockedExecutorId)
     : undefined;
-  const flashShortcut = !chat.busy && !chat.submitting && !chat.canEnterCustomModel && chat.sharedFlash;
-  const pickerModels = flashShortcut ? [...chat.models, {
-    ...flashShortcut, family: "平台共享", credentialSource: pinnedExecutor ? "新建对话" : "DeepSeek Harness",
-  }] : chat.models;
+  const shortcuts = chat.busy || chat.submitting || chat.canEnterCustomModel ? [] :
+    [chat.sharedFlash, ...(chat.personalCodex || [])].filter(Boolean).map(item => ({
+      ...item, family: item.shared ? "平台共享" : "个人凭据",
+      credentialSource: (item.shared ? "DeepSeek Harness" : "Codex") + (pinnedExecutor ? " · 新建对话" : ""),
+    }));
+  const pickerModels = [...(chat.models || []), ...shortcuts];
   const projectOptions = projectPickerOptions(
     chat.projects,
     chat.user,
@@ -3073,9 +3075,10 @@ export default function App() {
                       open={menu?.type === "model"}
                       onOpenChange={(open) => setMenu(open ? { type: "model" } : null)}
                       onSelect={(id) => {
-                        if (flashShortcut && id === flashShortcut.id) {
+                        const shortcut = shortcuts.find(item => item.id === id);
+                        if (shortcut) {
                           if (pinnedExecutor) startNewChat();
-                          chat.setExecutor("dsh");
+                          chat.setExecutor(shortcut.engine, shortcut.id);
                         } else chat.setModel(id);
                         input.current?.focus();
                       }}

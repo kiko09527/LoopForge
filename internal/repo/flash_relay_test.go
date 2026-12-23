@@ -29,14 +29,14 @@ func TestFlashRelay(t *testing.T) {
 		io.WriteString(w, "data: [DONE]\n\n")
 	}))
 	defer upstream.Close()
-	srv, err := StartFlashRelay(s, upstream.URL+"/v1", "upstream-only")
+	srv, err := StartFlashRelay(s, upstream.URL+"/v1", "upstream-only", "sponsor", "deepseek-flash")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer srv.Close()
-	prefs := domain.AssistantDefaults{Executor: "dsh", Model: SharedFlash}
+	prefs := domain.AssistantDefaults{Executor: "dsh", Model: "deepseek-flash"}
 	saved, err := s.UpdateUserCredentials(u.ID, UserCredentialUpdate{AssistantDefaults: &prefs})
-	if err != nil || saved.AssistantDefaults.Model != SharedFlash || saved.HasExecutorCredential("dsh") {
+	if err != nil || saved.AssistantDefaults.Model != "deepseek-flash" || saved.HasExecutorCredential("dsh") {
 		t.Fatal("shared default", err)
 	}
 	prefs.Model = "other"
@@ -75,4 +75,49 @@ func TestFlashRelay(t *testing.T) {
 	check(c.APIKey, valid, 200)
 	p.tickets[c.APIKey] = grant{u.ID, time.Now().Add(-time.Second)}
 	check(c.APIKey, valid, 403)
+}
+
+func TestSponsorControlsSharedModel(t *testing.T) {
+	s, err := OpenTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, id := range []int64{7, 8} {
+		if err := s.PutUser(domain.User{ID: id, StaffID: int(id), LoginName: string(rune('a' + id))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.PutProject(domain.Project{ID: "sponsor", Name: "Example", Key: "EX", OwnerID: 7}); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := StartFlashRelay(s, "https://example.org/v1", "test", "sponsor", "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	p := s.FlashRelay
+	next := SharedModelSettings{Model: "second", Enabled: true}
+	if p.Save("sponsor", 8, next, "") == nil || p.Save("other", 7, next, "") == nil {
+		t.Fatal("unauthorized save")
+	}
+	if err := p.Save("sponsor", 7, next, ""); err != nil {
+		t.Fatal(err)
+	}
+	if p.Save("sponsor", 7, next, "") == nil {
+		t.Fatal("stale write")
+	}
+	if err := p.loadSettings("first"); err != nil || p.Settings().Model != "second" {
+		t.Fatal("not persisted", err)
+	}
+	u, _ := s.User(8)
+	c := p.WithFlash(u, "", true).AgentCLICredentials["dsh"]
+	if len(c.Models) != 1 || c.Models[0].ID != "second" {
+		t.Fatal("catalog mismatch")
+	}
+	next = p.Settings()
+	next.Enabled = false
+	if err := p.Save("sponsor", 7, next, ""); err != nil || p.Shared(p.WithFlash(u, "", false)) || len(p.tickets) > 0 {
+		t.Fatal("disable failed", err)
+	}
 }

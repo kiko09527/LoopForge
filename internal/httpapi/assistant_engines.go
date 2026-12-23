@@ -267,8 +267,18 @@ func assistantEngineMissingKey(engine string) string {
 // assistantTurnUser checks personal credentials or the chosen runner login.
 func (h *assistantHandlers) assistantTurnUser(stored domain.User, model string, runnerLogin bool) (domain.User, string, string) {
 	engine, id := assistantModelEngine(model)
-	if engine == "dsh" && h.repo != nil && h.repo.FlashRelay.Shared(stored) && id != repo.SharedFlash {
-		return stored, "", "平台共享仅支持 " + repo.SharedFlash
+	if engine == "dsh" && strings.HasPrefix(id, "shared/") {
+		if runnerLogin || h.repo == nil || h.repo.FlashRelay == nil || !h.repo.FlashRelay.Shared(stored) {
+			return stored, "", "平台共享模型仅支持云端执行"
+		}
+		id = strings.TrimPrefix(id, "shared/")
+		if id != h.repo.FlashRelay.Settings().Model {
+			return stored, "", "共享模型已更改，请重新选择"
+		}
+		return stored, model, ""
+	}
+	if engine == "dsh" && h.repo != nil && h.repo.FlashRelay.Shared(stored) && id != h.repo.FlashRelay.Settings().Model {
+		return stored, "", "平台共享仅支持 " + h.repo.FlashRelay.Settings().Model
 	}
 	if engine != assistantEngineCodeBuddy {
 		if id == "" {

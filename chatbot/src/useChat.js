@@ -803,7 +803,7 @@ export function useChat() {
   const availableExecutors = EXECUTORS.flatMap(item => {
     if (usesRunnerLogin(runner, item.id)) return [{ ...item, detail: "使用执行机器上的本机登录态。" }];
     const option = catalogEngines.find(engine => engine.id === item.id);
-    if (option?.platformFlash) return runnerId ? [] : [{ ...item, detail: "平台共享 · deepseek-flash" }];
+    if (option?.platformFlash) return runnerId ? [] : [{ ...item, detail: "平台共享 · "+item.label }];
     const configured = option?.configured ?? personalEngineConfigured(user, item.id);
     if (!configured && !(item.id === "codebuddy" && sponsoredModel)) return [];
     return [checkServerCLI && option?.serverMissing
@@ -899,7 +899,7 @@ export function useChat() {
   let modelCredentialSource = "";
   if (sponsored) modelCredentialSource = "平台共享模型";
   else if (usesRunnerLogin(runner, executor)) modelCredentialSource = "执行机器本机登录";
-  else if (catalogEngines.some(item => item.id === executor && item.platformFlash)) modelCredentialSource = "平台共享模型";
+  else if (activeModelEntry?.shared || catalogEngines.some(item => item.id === executor && item.platformFlash)) modelCredentialSource = "平台共享模型";
   else if (executor && personalEngineConfigured(user, executor)) {
     modelCredentialSource = codeBuddy ? "个人 API Key" : "个人凭据";
   }
@@ -983,7 +983,7 @@ export function useChat() {
       (!!generation && generation.status !== "running" && settledId !== generation.id);
   }
 
-  function chooseExecutor(id) {
+  function chooseExecutor(id, selectedModel = null) {
     if (id === "claude") id = "claude-code";
     if (sessionLoading() || replyStatePending() || submittingRef.current || generation?.status === "running" ||
         !availableExecutor(id) || id === executor) return;
@@ -993,7 +993,7 @@ export function useChat() {
     if (locked && locked !== id) open(null);
     else if (current?.id === activeId) saveOptions(`model.${activeId}`, { executor: id });
     draftExecutorPicked.current = true;
-    setSelection({ executor: id, model: null, effort: null });
+    setSelection({ executor: id, model: selectedModel, effort: null });
   }
 
   function isDraftVisible(draft) {
@@ -1861,10 +1861,12 @@ export function useChat() {
       const saved=await write(sessionPath(id)+"/knowledge",{knowledgeRefs:refs},"PUT");
       if(currentId.current===id){sessionRef.current=saved;setSession(saved)}
     },
+    personalCodex: executor !== "codex" && availableExecutor("codex") && !runnerId &&
+      catalogEngines.some(item => item.id === "codex" && item.personal) ? engineModels(models, "codex") : [],
     sharedFlash: executor !== "dsh" && availableExecutor("dsh") &&
-      catalogEngines.some(item => item.id === "dsh" && item.platformFlash)
-      ? engineModels(models, "dsh").find(item => item.id === "dsh:deepseek-flash") : null,
-    models: executorModels,
+      !runnerId ? engineModels(models, "dsh").find(item => item.shared) : null,
+    models: executorModels.map(item => item.engine === "dsh" && !item.shared && !runnerId
+      ? { ...item, credentialSource: "个人凭据" } : item),
     modelCredentialSource,
     canEnterCustomModel,
     executor,

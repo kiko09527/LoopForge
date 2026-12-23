@@ -9,9 +9,10 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: new URL("./index.html", import.meta.url).pathname,
+        "shared-key": new URL("./src/shared-key.js", import.meta.url).pathname,
         "prompt-editor": new URL("./src/prompt-editor-entry.jsx", import.meta.url).pathname,
       },
-      output: { entryFileNames: (chunk) => chunk.name === "prompt-editor" ? "prompt-editor.js" : "assets/[name]-[hash].js" },
+      output: { entryFileNames: (chunk) => chunk.name === "shared-key" ? "shared-key.js" : chunk.name === "prompt-editor" ? "prompt-editor.js" : "assets/[name]-[hash].js" },
     },
   },
   server: {
