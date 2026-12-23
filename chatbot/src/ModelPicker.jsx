@@ -226,7 +226,7 @@ export default function ModelPicker({ models, value, label, open: requestedOpen,
                 <ModelProviderIcon model={model} size={18} />
                 <span className="model-option-copy">
                   <strong>{model.name || model.id}</strong>
-                  <ModelOptionMetadata model={model} credentialSource={unavailable(model) ? "" : credentialSource} />
+                  <ModelOptionMetadata model={model} credentialSource={unavailable(model) ? "" : model.credentialSource ?? credentialSource} />
                 </span>
                 <span className="model-option-check">{model.id === value ? <HarnessIcon name="check" size={14} motion="once" /> : null}</span>
               </button>

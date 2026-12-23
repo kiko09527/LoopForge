@@ -310,7 +310,7 @@ func (r *UsersRepo) UpdateUserCredentials(id int64, update UserCredentialUpdate)
 			}
 			return err
 		}
-		credentials := &UsersRepo{deps: &deps{DB: tx}}
+		credentials := &UsersRepo{deps: &deps{DB: tx}, sharedFlashEnabled: r.sharedFlashEnabled}
 		var err error
 		user, err = credentials.updateUserCredentials(id, update)
 		return err
@@ -402,12 +402,15 @@ func (r *UsersRepo) updateUserCredentials(id int64, update UserCredentialUpdate)
 	if err := applyAgentCLICredentialUpdates(&user, update.AgentCLICredentials); err != nil {
 		return domain.User{}, err
 	}
+	canUseDefault := func(d domain.AssistantDefaults) bool {
+		return user.HasExecutorCredential(d.Executor) || (r.sharedFlashEnabled && !user.Disabled() && d.Executor == "dsh" && d.Model == SharedFlash)
+	}
 	if update.AssistantDefaults != nil {
-		if !user.HasExecutorCredential(update.AssistantDefaults.Executor) {
+		if !canUseDefault(*update.AssistantDefaults) {
 			return domain.User{}, ErrAssistantDefaultExecutorUnavailable
 		}
 		user.AssistantDefaults = *update.AssistantDefaults
-	} else if !user.HasExecutorCredential(user.AssistantDefaults.Executor) {
+	} else if !canUseDefault(user.AssistantDefaults) {
 		user.AssistantDefaults.Executor = firstAssistantExecutor(user)
 		user.AssistantDefaults.Model = ""
 		user.AssistantDefaults.Effort = ""

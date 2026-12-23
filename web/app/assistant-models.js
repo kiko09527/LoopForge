@@ -170,8 +170,8 @@
   function qualifiedModel(engine, id) {
     return id.startsWith(engine + ':') ? id : engine + ':' + id;
   }
-  function featureExecutors(source) {
-    const engines = (source.engines || []).filter(engine => engine.personal ?? engine.configured)
+  function featureExecutors(source, includeFlash = false) {
+    const engines = (source.engines || []).filter(engine => (engine.personal ?? engine.configured) || (includeFlash && engine.platformFlash))
       .map(engine => ({...engine, models: []}));
     for (const model of source.models || []) {
       if (!concreteModelId(model.id)) continue;

@@ -862,7 +862,7 @@ function credentialGroupHTML(group,user){
   return `<section class="credential-group" data-credential-group="${group.id}" aria-labelledby="credential-group-${group.id}">
     <header class="credential-group-title">
       <h2 id="credential-group-${group.id}" class="credential-group-heading">${group.name}</h2>
-      <p class="credential-group-note">${git?(scope?lfT('按仓库地址的协议、主机和端口匹配','Matches the protocol, host, and port of your repository URL'):lfT('访问私有仓库或推送代码时，配置该仓库对应的授权。','Set up authorization for a repository when you need private access or to push code.')):lfT('先选一个可用的执行器。可填写 API Key、在执行机器上登录，或使用管理员开放的共享 CodeBuddy 模型。','Start with one executor. Use an API key, sign in on a runner, or select a shared CodeBuddy model if an administrator has enabled one.')}</p>
+      <p class="credential-group-note">${git?(scope?lfT('按仓库地址的协议、主机和端口匹配','Matches the protocol, host, and port of your repository URL'):lfT('访问私有仓库或推送代码时，配置该仓库对应的授权。','Set up authorization for a repository when you need private access or to push code.')):lfT('先选一个可用的执行器。可填写 API Key、在执行机器上登录，或在下方「AI 默认设置」选择平台共享的执行器。','Start with one executor. Use an API key, sign in on a runner, or choose a shared executor in AI defaults below.')}</p>
     </header>
     <div class="credential-group-body">
       <div class="credential-rows">${kinds.map(kind=>credentialRowHTML(kind,user)).join('')}${git?'<div data-credential-git-rows></div>':''}</div>
@@ -879,7 +879,7 @@ function credentialGroupHTML(group,user){
   </section>`;
 }
 function credentialPanelHTML(user){
-  const hasCLI=CREDENTIAL_KINDS.some(kind=>kind.group==='model'&&credentialConfigured(kind,user));
+  const hasCLI=!!state.currentUser?.id || CREDENTIAL_KINDS.some(kind=>kind.group==='model'&&credentialConfigured(kind,user));
   return `<div class="credential-list">
     <div class="credential-task-preparation" data-i18n-skip>
       <div><b data-credential-configured-count>${credentialConfiguredCount(user)}</b>
@@ -942,7 +942,7 @@ function credentialMenuReady(panel){
 }
 function credentialDefaultsExecutor(catalog){
   if(!catalog)return null;
-  const engines=window.AgentFlowAssistantModels?.featureExecutors(catalog)||[];
+  const engines=window.AgentFlowAssistantModels?.featureExecutors(catalog,true)||[];
   return engines.find(engine=>engine.id===catalog.preferences?.executor)||engines.find(engine=>engine.models.length)||engines[0]||null;
 }
 const ASSISTANT_APPROVAL_CHOICES=[['confirm','请求批准'],['assisted','帮我批准'],['auto','完全权限']];
@@ -981,10 +981,10 @@ function paintCredentialDefaultEffort(form,engine,value){
 }
 function paintCredentialDefaults(host,catalog){
   const models=window.AgentFlowAssistantModels;
-  const engines=models.featureExecutors(catalog),engine=credentialDefaultsExecutor(catalog);
+  const engines=models.featureExecutors(catalog,true),engine=credentialDefaultsExecutor(catalog);
   if(!engine)return;
   const prefs=catalog.preferences||{};
-  const executorOptions=engines.map(item=>credentialOptionHTML({...credentialKind(item.credential),id:item.id,name:item.name},engine.id)).join('');
+  const executorOptions=engines.map(item=>credentialOptionHTML({...credentialKind(item.credential),id:item.id,name:item.platformFlash?item.name+lfT("（平台共享）"," (shared)"):item.name},engine.id)).join('');
   const modelHint=lfT(
     '用于新对话和未指定模型的 AI 功能。LOOP 中选择「跟随责任人默认执行器」的角色，优先使用本次运行责任人的个人默认模型。',
     "Used for new chats and AI features with no model selected. LOOP roles set to “Owner's default executor” use the run owner's personal default model when available."

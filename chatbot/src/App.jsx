@@ -751,6 +751,10 @@ export default function App() {
   const pinnedExecutor = lockedExecutorId
     ? EXECUTORS.find((item) => item.id === lockedExecutorId)
     : undefined;
+  const flashShortcut = !chat.busy && !chat.submitting && !chat.canEnterCustomModel && chat.sharedFlash;
+  const pickerModels = flashShortcut ? [...chat.models, {
+    ...flashShortcut, family: "平台共享", credentialSource: pinnedExecutor ? "新建对话" : "DeepSeek Harness",
+  }] : chat.models;
   const projectOptions = projectPickerOptions(
     chat.projects,
     chat.user,
@@ -3059,7 +3063,7 @@ export default function App() {
                       />
                     ) : null}
                     <ModelPicker
-                      models={hasComposerExecutor ? chat.models : []}
+                      models={hasComposerExecutor ? pickerModels : []}
                       disabled={composerLoading || !hasComposerExecutor}
                       value={chat.model}
                       label={modelLabel}
@@ -3069,7 +3073,10 @@ export default function App() {
                       open={menu?.type === "model"}
                       onOpenChange={(open) => setMenu(open ? { type: "model" } : null)}
                       onSelect={(id) => {
-                        chat.setModel(id);
+                        if (flashShortcut && id === flashShortcut.id) {
+                          if (pinnedExecutor) startNewChat();
+                          chat.setExecutor("dsh");
+                        } else chat.setModel(id);
                         input.current?.focus();
                       }}
                     />

@@ -34,6 +34,15 @@ func TestFlashRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close()
+	prefs := domain.AssistantDefaults{Executor: "dsh", Model: SharedFlash}
+	saved, err := s.UpdateUserCredentials(u.ID, UserCredentialUpdate{AssistantDefaults: &prefs})
+	if err != nil || saved.AssistantDefaults.Model != SharedFlash || saved.HasExecutorCredential("dsh") {
+		t.Fatal("shared default", err)
+	}
+	prefs.Model = "other"
+	if _, err := s.UpdateUserCredentials(u.ID, UserCredentialUpdate{AssistantDefaults: &prefs}); err != ErrAssistantDefaultExecutorUnavailable {
+		t.Fatal("unsupported shared default", err)
+	}
 	p := s.FlashRelay
 	p.client.Transport = upstream.Client().Transport
 	if p.Shared(p.WithFlash(domain.User{}, "", true)) || p.Shared(p.WithFlash(u, "runner", true)) {

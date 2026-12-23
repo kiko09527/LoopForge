@@ -1861,6 +1861,9 @@ export function useChat() {
       const saved=await write(sessionPath(id)+"/knowledge",{knowledgeRefs:refs},"PUT");
       if(currentId.current===id){sessionRef.current=saved;setSession(saved)}
     },
+    sharedFlash: executor !== "dsh" && availableExecutor("dsh") &&
+      catalogEngines.some(item => item.id === "dsh" && item.platformFlash)
+      ? engineModels(models, "dsh").find(item => item.id === "dsh:deepseek-flash") : null,
     models: executorModels,
     modelCredentialSource,
     canEnterCustomModel,

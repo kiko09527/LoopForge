@@ -47,6 +47,7 @@ func StartFlashRelay(s *Store, base, secret string) (*http.Server, error) {
 	p := &FlashRelay{store: s, upstream: strings.TrimRight(base, "/") + "/chat/completions", secret: secret, local: "http://" + ln.Addr().String() + "/v1", tickets: make(map[string]grant),
 		client: &http.Client{Timeout: 15 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	s.FlashRelay = p
+	s.UsersRepo.sharedFlashEnabled = true
 	srv := &http.Server{Handler: p, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute}
 	go func() {
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
