@@ -138,7 +138,9 @@ function openRepoDrawer(repoId=''){
   $('#repoDrawerNameField').hidden=!repoDrawerState.nameTouched;
   $('#repoDrawerTitle').textContent=repo?'编辑代码仓库':'添加代码仓库';
   $('#repoDrawerSave').disabled=false;
-  setRepoDrawerSwitch(repo?project.defaultRepositoryId===repo.id:!hasDefault);
+  const canDefault=typeof canManageProjectSettings!=='function'||canManageProjectSettings(project);
+  $('#repoDrawerDefault').disabled=!canDefault;
+  setRepoDrawerSwitch(repo?project.defaultRepositoryId===repo.id:canDefault&&!hasDefault);
   gitSSHKeyCache=null;
   repoDrawerError(false);syncRepoDrawerDetect();
   const drawer=$('#repoDrawer');

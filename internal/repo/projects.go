@@ -226,6 +226,7 @@ func (r *ProjectsRepo) writeProject(v domain.Project, createOnly bool) error {
 		// Separate RSI settings endpoints own SOPDetection and EvolutionBudget;
 		// saving general project settings must never clear them.
 		v.SOPDetection = nil
+		v.Permissions = nil
 		v.EvolutionBudget = nil
 		if current.ID != "" {
 			var stored domain.Project
@@ -233,6 +234,7 @@ func (r *ProjectsRepo) writeProject(v domain.Project, createOnly bool) error {
 				return err
 			}
 			v.SOPDetection = stored.SOPDetection
+			v.Permissions = stored.Permissions
 			v.EvolutionBudget = stored.EvolutionBudget
 		}
 		payload := v

@@ -122,7 +122,7 @@ function syncPreviewBuildGraph(){
 function flowReadOnly(wf=state.workflow){
   if(!wf||wf.status==='archived')return true;
   if(catalogGeneric(wf))return !isPlatformAdmin();
-  return catalogForeign(wf.projectId)||!issueProjectWritable(wf.projectId);
+  return catalogForeign(wf.projectId)||!loopProjectWritable(wf.projectId);
 }
 function flowReadOnlyReason(wf=state.workflow){
   if(!wf)return '先选择或新建一条 LOOP';
@@ -235,7 +235,7 @@ function renderFlowHeader(){
   const settingsFields=$('#flowSettingsFields');if(settingsFields)settingsFields.disabled=ro;
   const settingsHint=$('#flowSettingsStatusHint');
   if(settingsHint)settingsHint.textContent=wf&&ro?flowReadOnlyReason(wf):lfT('修改后点击右上角「保存」生效','Save your changes using the button above');
-  const canWriteProject=issueProjectWritable(state.projectFilter);
+  const canWriteProject=loopProjectWritable(state.projectFilter);
   for(const selector of ['#newSOPFromFlow','#flowFromTemplate']){
     const button=$(selector);if(button)button.hidden=!canWriteProject;
   }
@@ -1665,7 +1665,7 @@ async function saveWorkflow(){
   if(catalogGeneric(state.workflow)&&!isPlatformAdmin()){toast(flowReadOnlyReason());throw new Error('generic LOOP is read-only')}
   if(catalogForeign(state.workflow?.projectId)){toast(flowReadOnlyReason());throw new Error('shared LOOP is read-only')}
   if(state.workflow?.status==='archived'){toast(flowReadOnlyReason());throw new Error('archived LOOP is read-only')}
-  if(!issueProjectWritable(state.workflow?.projectId)){
+  if(!loopProjectWritable(state.workflow?.projectId)){
     const message=flowReadOnlyReason();
     toast(message);
     throw new Error(message);
@@ -1736,7 +1736,7 @@ function newWorkflow(){
   state.workflow={id:uid('sop'),name:'未命名 LOOP',version:1,revision:0,status:'draft',projectId:state.projectFilter||'',shared:false,owner:'',tags:[],description:'',sandboxProfileId:sandbox.id,nodes:[],edges:[]};state.selectedNode=null;rememberOpenWorkflow();renderAll();dirty();
 }
 function openSOPWizard(){
-  if(!issueProjectWritable(state.projectFilter))return toast(lfT('此项目仅可查看','Read-only access to this project'));
+  if(!loopProjectWritable(state.projectFilter))return toast(lfT('此项目仅可查看','Read-only access to this project'));
   const f=$('#sopCreateForm');f.reset();delete $('#sopCreateSandbox').dataset.source;
   const importFromChat=$('#sopImportFromChat');
   importFromChat.textContent=lfT('从对话导入 SOP','Import a SOP from a conversation');
@@ -1841,7 +1841,7 @@ async function cloneWorkflow(id){
   if(!src?.id)return toast('先选择一条 LOOP');
   const projectId=state.projectFilter;
   if(!projectId)return toast(lfT('请先在顶部选择目标项目','Select the destination project at the top of the page first'));
-  if(!issueProjectWritable(projectId))return toast(lfT('此项目仅可查看','Read-only access to this project'));
+  if(!loopProjectWritable(projectId))return toast(lfT('此项目仅可查看','Read-only access to this project'));
   const project=(state.data.projects||[]).find(item=>item.id===projectId);
   const destination=project?.name||projectId;
   const name=await afPrompt({
@@ -1888,4 +1888,10 @@ async function publishWorkflow(){
     renderSOPCatalog();toast(`已发布 v${published.version}`);
   }catch(e){if(arranged&&state.workflow?.id===id&&!state.workflowDirty&&typeof dirty==='function')dirty();if(!e.message.includes('revision conflict'))toast(e.message)}
   finally{workflowPublishing=false;renderFlowHeader()}
+}
+
+function loopProjectWritable(id){
+  if(!issueProjectWritable(id))return false;
+  const p=(state.data?.projects||[]).find(item=>item.id===id);
+  return !p?.permissions||canManageProjectSettings(p)||!!currentProjectGrants(p).editWorkflow;
 }

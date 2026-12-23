@@ -41,10 +41,10 @@ func ProjectMemberRole(p Project, userID int64) string {
 }
 
 // CanReviewProjectJoin reports whether userID may approve or reject join
-// requests: the owner and maintainers. Platform admins are checked by callers.
+// requests according to project permissions. Platform admins are checked by callers.
 func CanReviewProjectJoin(p Project, userID int64) bool {
 	if userID <= 0 {
 		return false
 	}
-	return p.OwnerID == userID || ProjectMemberRole(p, userID) == ProjectRoleMaintainer
+	return p.Grants(userID).ManageMembers
 }

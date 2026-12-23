@@ -120,6 +120,10 @@ func (h *projectsHandlers) reviewJoinRequest(c *gin.Context, approve bool) {
 	}
 	p, found := h.repo.Project(v.ProjectID)
 	admin := h.isPlatformAdmin(c.Request)
+	if found && p.ArchivedAt != nil {
+		c.JSON(404, gin.H{"error": "项目已删除"})
+		return
+	}
 	if !found || !admin && !domain.CanReviewProjectJoin(p, uid) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "只有项目 Owner、维护者或平台管理员可以审批加入申请"})
 		return

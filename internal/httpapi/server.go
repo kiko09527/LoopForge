@@ -73,37 +73,38 @@ func (d deps) getAuthClient() *auth.Client {
 // 对所有领域可见；需要跨领域协作的领域（issues → tasks/stream）显式注入。
 type Server struct {
 	*deps
-	auth            *authHandlers // auth.go
-	github          *githubHandlers
-	users           *usersHandlers // users.go
-	sshHostTrust    *sshHostTrustHandlers
-	httpsHostTrust  *httpsHostTrustHandlers
-	platformSetting *platformSettingsHandlers
-	sharedModel     *sharedModelHandlers
-	httpHostTrust   *gitHTTPHostTrustHandlers
-	projects        *projectsHandlers
-	credentials     *projectCredentialsHandlers
-	insights        *insightsHandlers
-	businessDomains *businessDomainsHandlers
-	catalog         *catalogHandlers  // catalog.go
-	mcp             *mcpHandlers      // mcp.go
-	market          *marketHandlers   // mcp_market.go
-	skillhub        *skillhubHandlers // skillhub_market.go
-	issues          *issuesHandlers   // issues.go（依赖 tasks/stream）
-	tasks           *tasksHandlers    // tasks.go
-	runs            *runsHandlers     // runs.go
-	previews        *previewsHandlers // run_preview.go
-	browser         *browserHandlers  // browser.go
-	stream          *streamHandlers   // stream.go
-	runners         *runnersHandlers  // runners.go
-	schedule        *scheduleHandlers // schedule.go（align.go 并入）
-	tokens          *tokenHandlers    // auth_tokens.go
-	syncAPI         *syncHandlers     // tracker.go
-	notifications   *notificationHandlers
-	botInteractions *botInteractionHandlers
-	botIdentities   *botIdentityHandlers
-	know            *knowledgeHandlers // knowledge.go / knowledge_proxy.go
-	evolution       *evolutionHandlers // evolution.go / evolution_jobs.go
+	auth               *authHandlers // auth.go
+	github             *githubHandlers
+	users              *usersHandlers // users.go
+	sshHostTrust       *sshHostTrustHandlers
+	httpsHostTrust     *httpsHostTrustHandlers
+	platformSetting    *platformSettingsHandlers
+	sharedModel        *sharedModelHandlers
+	projectPermissions *projectPermissionHandlers
+	httpHostTrust      *gitHTTPHostTrustHandlers
+	projects           *projectsHandlers
+	credentials        *projectCredentialsHandlers
+	insights           *insightsHandlers
+	businessDomains    *businessDomainsHandlers
+	catalog            *catalogHandlers  // catalog.go
+	mcp                *mcpHandlers      // mcp.go
+	market             *marketHandlers   // mcp_market.go
+	skillhub           *skillhubHandlers // skillhub_market.go
+	issues             *issuesHandlers   // issues.go（依赖 tasks/stream）
+	tasks              *tasksHandlers    // tasks.go
+	runs               *runsHandlers     // runs.go
+	previews           *previewsHandlers // run_preview.go
+	browser            *browserHandlers  // browser.go
+	stream             *streamHandlers   // stream.go
+	runners            *runnersHandlers  // runners.go
+	schedule           *scheduleHandlers // schedule.go（align.go 并入）
+	tokens             *tokenHandlers    // auth_tokens.go
+	syncAPI            *syncHandlers     // tracker.go
+	notifications      *notificationHandlers
+	botInteractions    *botInteractionHandlers
+	botIdentities      *botIdentityHandlers
+	know               *knowledgeHandlers // knowledge.go / knowledge_proxy.go
+	evolution          *evolutionHandlers // evolution.go / evolution_jobs.go
 }
 
 func New(s *repo.Store, e *engine.Engine, syncSvc *tracker.Service, basicUser, basicPass string) *gin.Engine {
@@ -166,36 +167,37 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 		e.ConfigureKnowledge(knowledgeExec)
 	}
 	api := &Server{
-		deps:            d,
-		notifications:   &notificationHandlers{deps: d, service: notifications},
-		auth:            &authHandlers{deps: d},
-		github:          newGitHubHandlers(d),
-		users:           &usersHandlers{deps: d},
-		sshHostTrust:    &sshHostTrustHandlers{deps: d, hosts: s.SSHHostTrustRepo, runnerControls: runnerControls},
-		httpsHostTrust:  &httpsHostTrustHandlers{deps: d, hosts: s.HTTPSHostTrustRepo, lookupIP: net.DefaultResolver.LookupNetIP},
-		platformSetting: &platformSettingsHandlers{deps: d, envPublicURL: func() string { return notifications.PublicURL }},
-		sharedModel:     &sharedModelHandlers{deps: d},
-		httpHostTrust:   &gitHTTPHostTrustHandlers{deps: d, hosts: s.GitHTTPHostTrustRepo},
-		catalog:         &catalogHandlers{deps: d},
-		businessDomains: &businessDomainsHandlers{deps: d},
-		insights:        &insightsHandlers{deps: d},
-		projects:        &projectsHandlers{deps: d},
-		credentials:     &projectCredentialsHandlers{deps: d},
-		mcp:             &mcpHandlers{deps: d},
-		market:          &marketHandlers{deps: d},
-		skillhub:        &skillhubHandlers{deps: d, client: newSkillhubClientFromEnv()},
-		issues:          &issuesHandlers{deps: d, tasks: tasks, stream: stream},
-		tasks:           tasks,
-		runs:            &runsHandlers{deps: d, runnerControls: runnerControls, evalJobs: newRunEvalHub()},
-		previews:        &previewsHandlers{deps: d},
-		browser:         &browserHandlers{deps: d, runnerControls: runnerControls},
-		stream:          stream,
-		runners:         &runnersHandlers{deps: d, runnerWaiters: newRunnerWaiterRegistry(), runnerControls: runnerControls, runnerBindCodes: map[string]runnerBindCode{}},
-		schedule:        &scheduleHandlers{deps: d},
-		tokens:          &tokenHandlers{deps: d},
-		syncAPI:         &syncHandlers{deps: d},
-		know:            &knowledgeHandlers{deps: d, svc: knowledgeSvc, exec: knowledgeExec, legacy: knowledge.NewLegacyService(s, randomID), activity: &knowledgeActivityLog{}},
-		evolution:       newEvolutionHandlers(d),
+		deps:               d,
+		notifications:      &notificationHandlers{deps: d, service: notifications},
+		auth:               &authHandlers{deps: d},
+		github:             newGitHubHandlers(d),
+		users:              &usersHandlers{deps: d},
+		sshHostTrust:       &sshHostTrustHandlers{deps: d, hosts: s.SSHHostTrustRepo, runnerControls: runnerControls},
+		httpsHostTrust:     &httpsHostTrustHandlers{deps: d, hosts: s.HTTPSHostTrustRepo, lookupIP: net.DefaultResolver.LookupNetIP},
+		platformSetting:    &platformSettingsHandlers{deps: d, envPublicURL: func() string { return notifications.PublicURL }},
+		sharedModel:        &sharedModelHandlers{deps: d},
+		projectPermissions: &projectPermissionHandlers{deps: d},
+		httpHostTrust:      &gitHTTPHostTrustHandlers{deps: d, hosts: s.GitHTTPHostTrustRepo},
+		catalog:            &catalogHandlers{deps: d},
+		businessDomains:    &businessDomainsHandlers{deps: d},
+		insights:           &insightsHandlers{deps: d},
+		projects:           &projectsHandlers{deps: d},
+		credentials:        &projectCredentialsHandlers{deps: d},
+		mcp:                &mcpHandlers{deps: d},
+		market:             &marketHandlers{deps: d},
+		skillhub:           &skillhubHandlers{deps: d, client: newSkillhubClientFromEnv()},
+		issues:             &issuesHandlers{deps: d, tasks: tasks, stream: stream},
+		tasks:              tasks,
+		runs:               &runsHandlers{deps: d, runnerControls: runnerControls, evalJobs: newRunEvalHub()},
+		previews:           &previewsHandlers{deps: d},
+		browser:            &browserHandlers{deps: d, runnerControls: runnerControls},
+		stream:             stream,
+		runners:            &runnersHandlers{deps: d, runnerWaiters: newRunnerWaiterRegistry(), runnerControls: runnerControls, runnerBindCodes: map[string]runnerBindCode{}},
+		schedule:           &scheduleHandlers{deps: d},
+		tokens:             &tokenHandlers{deps: d},
+		syncAPI:            &syncHandlers{deps: d},
+		know:               &knowledgeHandlers{deps: d, svc: knowledgeSvc, exec: knowledgeExec, legacy: knowledge.NewLegacyService(s, randomID), activity: &knowledgeActivityLog{}},
+		evolution:          newEvolutionHandlers(d),
 	}
 	e.WorkspaceActive = func(run domain.Run) bool { return api.runs.terminals.HasRunScope(run.ID) }
 	e.ResolveGitCommitIdentity = func(ctx context.Context, _ int64, cred domain.GitHTTPCredentialSecret) (string, string) {
@@ -434,6 +436,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.PUT("/api/projects", api.projects.projects)
 	g.POST("/api/projects", api.projects.projects)
 	g.GET("/api/projects/:id", api.projects.project)
+	g.PUT("/api/projects/:id/permissions", api.projectPermissions.save)
+	g.PUT("/api/projects/:id/delegated-members", api.projectPermissions.save)
 	g.GET("/api/projects/:id/shared-model", api.sharedModel.settings)
 	g.PUT("/api/projects/:id/shared-model", api.sharedModel.settings)
 	g.POST("/api/projects/:id/shared-model/test", api.sharedModel.settings)

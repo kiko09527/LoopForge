@@ -24,9 +24,7 @@ type catalogHandlers struct {
 	notifications *notificationHandlers
 }
 
-// canManageProjectRepositories mirrors project settings: only the project
-// owner or a platform administrator may change its repositories.
-func (h *catalogHandlers) canManageProjectRepositories(c *gin.Context, projectID string) bool {
+func (h *catalogHandlers) canManageProjectRepositories(c *gin.Context, projectID, action string) bool {
 	if !authRequired() {
 		return true
 	}
@@ -38,10 +36,13 @@ func (h *catalogHandlers) canManageProjectRepositories(c *gin.Context, projectID
 	if h.isPlatformAdmin(c.Request) {
 		return true
 	}
-	if project, ok := h.repo.Project(projectID); ok && project.OwnerID == user.ID {
-		return true
+	if project, ok := h.repo.Project(projectID); ok {
+		grants := project.Grants(user.ID)
+		if action == "add" && grants.AddRepo || action == "edit" && grants.EditRepo || action == "delete" && grants.DeleteRepo {
+			return true
+		}
 	}
-	c.JSON(403, gin.H{"error": "只有项目 Owner 或平台管理员可以管理项目仓库"})
+	c.JSON(403, gin.H{"error": "当前角色没有此仓库操作权限"})
 	return false
 }
 
@@ -66,7 +67,12 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 			c.JSON(400, map[string]string{"error": "id is required"})
 			return
 		}
-		if existing, ok := h.repo.Repository(id); ok && !h.canManageProjectRepositories(c, existing.ProjectID) {
+		existing, ok := h.repo.Repository(id)
+		if !ok {
+			c.JSON(404, gin.H{"error": "仓库不存在"})
+			return
+		}
+		if !h.canManageProjectRepositories(c, existing.ProjectID, "delete") {
 			return
 		}
 		if err := h.repo.DeleteRepository(id); err != nil {
@@ -108,10 +114,19 @@ func (h *catalogHandlers) repositories(c *gin.Context) {
 	v.CloneURL = strings.TrimSpace(v.CloneURL)
 	v.IntegrateBranch = domain.NormalizeIntegrateBranch(v.IntegrateBranch)
 	existing, exists := h.repo.Repository(v.ID)
-	if exists && !h.canManageProjectRepositories(c, existing.ProjectID) {
+	action := "add"
+	if exists {
+		action = "edit"
+	} else {
+		c.Set("newRepository", true)
+	}
+	if exists && existing.ProjectID != v.ProjectID && !h.canManageProjectRepositories(c, existing.ProjectID, "delete") {
 		return
 	}
-	if !h.canManageProjectRepositories(c, v.ProjectID) {
+	if exists && existing.ProjectID != v.ProjectID {
+		action = "add"
+	}
+	if !h.canManageProjectRepositories(c, v.ProjectID, action) {
 		return
 	}
 	if body.PreferredSandboxID != nil {
@@ -341,7 +356,11 @@ func (h *catalogHandlers) saveRepository(c *gin.Context, v domain.Repository) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "project not found"})
 		return
 	}
-	if err := h.repo.PutRepository(v); err != nil {
+	save := h.repo.PutRepository
+	if c.GetBool("newRepository") {
+		save = h.repo.InsertRepository
+	}
+	if err := save(v); err != nil {
 		respond(c, err)
 		return
 	}
@@ -1280,7 +1299,7 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 			if needsNotificationAccess && !h.notifications.access(c, projectID, true) {
 				return
 			}
-			if !h.requireProjectWriter(c, v.ProjectID, previousProjectID) {
+			if !h.requireWorkflowWriter(c, v.ProjectID, previousProjectID) {
 				return
 			}
 			if v.Status == "archived" {
@@ -1453,7 +1472,7 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 	if c.Request.Method != http.MethodGet && workflowHasNotifications(v) && !h.notifications.access(c, v.ProjectID, true) {
 		return
 	}
-	if c.Request.Method != http.MethodGet && c.FullPath() != "/api/workflows/:id/clone" && !h.requireProjectWriter(c, v.ProjectID) {
+	if c.Request.Method != http.MethodGet && c.FullPath() != "/api/workflows/:id/clone" && !h.requireWorkflowWriter(c, v.ProjectID) {
 		return
 	}
 	switch c.FullPath() {
@@ -1656,7 +1675,7 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			req.ProjectID = strings.TrimSpace(v.ProjectID)
 		}
 		taken, _ := h.repo.Workflow(req.ID)
-		if !h.requireProjectWriter(c, req.ProjectID, taken.ProjectID) {
+		if !h.requireWorkflowWriter(c, req.ProjectID, taken.ProjectID) {
 			return
 		}
 		if req.AutoSelectSandbox {

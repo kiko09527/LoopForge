@@ -270,3 +270,10 @@ input::placeholder,textarea::placeholder{color:var(--muted-2)}
 @media (prefers-reduced-motion:reduce){
   *,*:before,*:after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
+
+.pa-grants { overflow-x:auto; }
+.pa-grants table { width:100%; min-width:380px; border-collapse:collapse; }
+.pa-grants :is(th,td) { padding:12px 8px; text-align:center; border-bottom:1px solid color-mix(in srgb,currentColor 12%,transparent); }
+.pa-grants th { font-weight:500; }
+.pa-grants th:first-child { text-align:left; }
+.pa-grants input { width:16px; height:16px; accent-color:var(--primary,#7063ee); vertical-align:middle; }

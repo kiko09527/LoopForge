@@ -274,6 +274,9 @@ func (h *runsHandlers) applyRunEval(c *gin.Context) {
 		return
 	}
 	projectID := run.ExecutionContext.ProjectID
+	if !h.requireWorkflowWriter(c, projectID) {
+		return
+	}
 	changed := false
 	for i, item := range rec.Result.Recommendations {
 		if !wanted[item.ID] {

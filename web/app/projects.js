@@ -253,7 +253,8 @@ function projectMembersPanelHTML(d,saved){
   const owner=userById(d.ownerId);
   const members=(d.members||[]).map((m,i)=>{const u=userById(m.userId);return `<div class="member-row pa-member-row" data-member-row="${i}"><span class="member-avatar">${userAvatarHTML(u,48)}</span><select class="select member-role" data-m="role" aria-label="成员角色">${PROJECT_MEMBER_ROLES.map(r=>`<option value="${r.id}"${projectMemberRole(m.role)===r.id?' selected':''}>${r.label}</option>`).join('')}</select>${userCombobox(`member-${i}`,m.userId,'请选择项目成员','data-m="userId"')}<button type="button" data-remove-member="${i}" title="移除成员" aria-label="移除成员">×</button></div>`}).join('');
   return paSection('负责人','Owner 是项目的默认责任人，接收需要介入的通知。',`<div class="pa-rows"><div class="member-row owner-row pa-member-row"><span class="member-avatar owner">${userAvatarHTML(owner,48)}</span><span class="member-kind owner">Owner</span>${userCombobox('ownerId',d.ownerId,'请选择项目 Owner')}<span></span></div></div>`)
-    +paSection('成员','维护者和成员可推进需求、修改项目内角色与 LOOP；维护者还能管理通知机器人和上报数据源；只读成员只能查看。',`<div class="pa-rows" id="memberRows">${members||'<div class="pa-rows-empty">还没有其他成员</div>'}</div>`,'<button id="addMember" type="button" class="button ghost small">＋ 添加成员</button>')
+    +paSection('成员','仓库、成员和 LOOP 操作按下方权限管理设置执行。只读成员只能查看。',`<div class="pa-rows" id="memberRows">${members||'<div class="pa-rows-empty">还没有其他成员</div>'}</div>`,'<button id="addMember" type="button" class="button ghost small">＋ 添加成员</button>')
+    +projectPermissionPanel(saved)
     +(saved&&canReviewProjectJoin(saved)?paSection('加入申请','通过后申请人立即成为项目成员；通过前可调整授予的角色。',`<div class="pa-rows" data-pa-join-box>${projectJoinRowsHTML(saved)}</div>`):'');
 }
 function projectAdminFormHTML(d,ctx){
@@ -288,7 +289,7 @@ function renderProjectAdminHead(){
   const crumb=$('#projectAdminCrumb');if(crumb){crumb.setAttribute('data-i18n-skip','');crumb.textContent=creating?lfT('新建项目','New project'):displayName;crumb.title=crumb.textContent}
   const head=$('#projectAdminHead');if(!head)return;
   const counts=projectCounts(state.projectAdminDetailId,state.issueSnapshotReady?state.data.issues:undefined,state.issueSnapshotReady?state.data.runs:undefined),sop=projectWorkflowName(d.workflowId),members=projectPeopleIds(d).length;
-  const permission=canManageProjectSettings(saved)?lfT('可修改项目配置','Can edit project settings'):lfT('项目配置只读','Read-only project settings');
+  const permission=!canManageProjectSettings(saved)&&Object.entries(currentProjectGrants(saved)).some(([key,on])=>key!=='editWorkflow'&&on)?lfT('按角色授权','Role permissions'):canManageProjectSettings(saved)?lfT('可修改项目配置','Can edit project settings'):lfT('项目配置只读','Read-only project settings');
   head.innerHTML=`<span class="pa-mark lg" style="background:${safeColor(d.color)}">${escapeHTML((key||(creating?'NEW':name)||'P').slice(0,2).toUpperCase())}</span><div class="pa-dhd-m"><h1><span title="${escapeHTML(displayName)}" data-i18n-skip>${escapeHTML(displayName)}</span>${key?`<span class="pa-chip" data-i18n-skip>${escapeHTML(key)}</span>`:''}${!creating&&saved?.id===state.projectFilter?'<span class="pa-chip cur">当前工作台项目</span>':''}${creating?'':`<span class="pa-chip" data-i18n-skip>${permission}</span>`}</h1><p${creating?'':' data-i18n-data'}>${escapeHTML(creating?'填写项目名称并创建，之后即可绑定代码仓库、邀请成员。':(d.description||''))}</p>${creating?'':`<div class="pa-dmeta"><span data-i18n-skip>${paIcon('user',12)}<b>${members}</b> ${lfT('位成员',members===1?'member':'members')}</span>${projectCountsHTML(counts,saved?.id)}${sop?`<span data-i18n-data>${paIcon('flow',12)}${escapeHTML(sop)}</span>`:''}</div><p class="pa-count-scope" data-i18n-skip>${lfT('需求包含可见的平台需求和已同步的 Issue。LOOP 运行也包含从流程设计或 API 直接启动的记录。','Requirements include visible local work items and synced issues. LOOP runs include those started directly from the designer or API.')}</p>`}</div>`;
   head.querySelectorAll('[data-project-metric]').forEach(link=>link.onclick=event=>{
     if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
@@ -338,7 +339,7 @@ function setProjectAdminTab(tab,opt={}){
 }
 function syncProjectAdminSaveBar(){
   const bar=$('#projectAdminForm [data-pa-savebar]');if(!bar)return;
-  const creating=state.projectAdminDetailId==='new',show=creating||(!bar.closest('.is-read-only')&&projectAdminDirty());
+  const creating=state.projectAdminDetailId==='new',show=creating||((!bar.closest('.is-read-only')||bar.closest('[data-delegated-members]'))&&projectAdminDirty());
   bar.classList.toggle('show',show);bar.inert=!show;
   bar.querySelector('[data-pa-savebar-text]').textContent=creating?'新项目尚未保存':'有未保存的修改';
   bar.querySelector('[data-pa-discard]').textContent=creating?'取消':'放弃修改';
@@ -361,7 +362,7 @@ function syncProjectIdentity(){
 }
 function captureProjectAdminForm(){
   const form=$('#projectAdminForm'),d=state.projectDraft;if(!form||!d||form.dataset.projectFor!==state.projectDraftFor)return;
-  if(form.classList.contains('is-read-only'))return;
+  if(form.classList.contains('is-read-only')&&!form.dataset.delegatedMembers)return;
   const el=form.elements;
   ['name','description','color','workflowId','defaultRepositoryId','tapdWorkspaceId','tapdIterationId','key'].forEach(n=>{if(el[n])d[n]=el[n].value});
   if(state.projectAdminDetailId==='new'&&el.id)d.id=el.id.value.trim();
@@ -422,6 +423,7 @@ function bindProjectAdminForm(form){
   form.addEventListener('invalid',e=>projectAdminRevealField(e.target),true);
   form.addEventListener('click',e=>{
     const t=e.target instanceof Element?e.target:null;if(!t)return;
+    const policyButton=t.closest('[data-save-grants]');if(policyButton){void saveProjectGrants(form,policyButton);return}
     const sw=t.closest('[data-pa-color]');if(sw){setProjectAdminColor(sw.dataset.paColor);return}
     if(t.closest('[data-pa-ident-edit]')){state.projectIdentCustom=true;syncProjectIdentity();(state.projectAdminDetailId==='new'?form.elements.id:form.elements.key)?.focus();return}
     if(t.closest('[data-pa-ident-auto]')){state.projectIdentCustom=false;form.elements.id?.classList.remove('bad');form.elements.key?.classList.remove('bad');syncProjectIdentity();renderProjectAdminHead();syncProjectAdminSaveBar();return}
@@ -438,12 +440,15 @@ function bindProjectAdminForm(form){
   });
 }
 function protectProjectSettings(form,writable){
+  delete form.dataset.delegatedMembers;
   form.classList.toggle('is-read-only',!writable);
   if(writable)return;
   form.querySelectorAll('input, select, textarea, button').forEach(control=>{
     if(!control.matches('[data-join-role],[data-join-approve],[data-join-reject]'))control.disabled=true;
   });
   form.querySelectorAll('[data-pa-ident-edit],[data-repo-add],[data-repo-edit],[data-repo-delete],[data-remove-member],#addMember').forEach(control=>control.hidden=true);
+  const saved=(state.data.projects||[]).find(item=>item.id===form.dataset.projectFor);
+  if(saved)applyDelegatedControls(form,saved);
 }
 function renderProjectDetail(opt={}){
   const form=$('#projectAdminForm');if(!form)return;
@@ -558,7 +563,7 @@ function canReviewProjectJoin(p){
   if(!p||!state.authRequired)return false;
   if(isPlatformAdmin())return true;
   const uid=Number(state.currentUser?.id)||0;
-  return !!uid&&(Number(p.ownerId)===uid||(p.members||[]).some(m=>Number(m.userId)===uid&&projectMemberRole(m.role)==='maintainer'));
+  return !!uid&&(Number(p.ownerId)===uid||currentProjectGrants(p).manageMembers);
 }
 function canGrantProjectMaintainer(p){return isPlatformAdmin()||Number(p?.ownerId)===Number(state.currentUser?.id)}
 function projectJoinRequestsFor(projectId,status){return (state.projectJoinRequests||[]).filter(r=>r.projectId===projectId&&(!status||r.status===status))}
@@ -853,6 +858,15 @@ async function saveProjectAdmin(e){
   e.preventDefault();
   const f=e.currentTarget,el=f.elements,projects=state.data.projects||[],creating=state.projectAdminDetailId==='new';
   const projectId=String(el.id?.value||'').trim(),saved=projects.find(p=>p.id===projectId);
+  if(!creating&&saved&&f.dataset.delegatedMembers&&!canManageProjectSettings(saved)){
+    captureProjectAdminForm();
+    const body={members:state.projectDraft.members,membersVersion:state.projectDraft.membersVersion};
+    try{
+      const result=await api('/api/projects/'+encodeURIComponent(projectId)+'/delegated-members',{method:'PUT',body:JSON.stringify(body)});
+      storeSavedProject(result,saved);projectAdminAfterSave(projectId,false);renderAll();toast('成员已保存','ok');
+    }catch(error){toast(error.message,'err')}
+    return;
+  }
   if(!creating&&!canManageProjectSettings(saved))return toast(lfT('项目配置只读','Project settings are read-only'),'warn');
   const base=clone(state.projectDraft||saved||{});
   const value=buildProjectPayload(base,{id:projectId,key:el.key?.value||'',name:el.name?.value||'',description:el.description?.value,color:el.color?.value,ownerId:el.ownerId?el.ownerId.value:undefined,workflowId:el.workflowId?.value,defaultRepositoryId:el.defaultRepositoryId?.value||'',tapdWorkspaceId:el.tapdWorkspaceId?.value,tapdIterationId:el.tapdIterationId?.value,tapdClear:!!el.tapdClear?.checked});
@@ -921,4 +935,63 @@ async function loadSharedModelPanel(form,id){
     host.querySelector('[data-probe]').onclick=()=>run(true);
     host.querySelector('[data-save]').onclick=()=>run(false);
   }catch(error){host.textContent=error.message}
+}
+function projectRoleGrants(p,role){
+  if(role!=='maintainer'&&role!=='member')return {};
+  return p?.permissions?.[role]||{manageMembers:role==='maintainer',editWorkflow:true};
+}
+function currentProjectGrants(p){
+  const uid=Number(state.currentUser?.id);
+  const member=p?.members?.find(m=>Number(m.userId)===uid);
+  return member?projectRoleGrants(p,projectMemberRole(member.role)):{};
+}
+const projectActions=[['addRepo','新增 Git 工程'],['editRepo','编辑 Git 工程'],['deleteRepo','删除 Git 工程'],['manageMembers','管理项目成员'],['editWorkflow','修改 LOOP']];
+function projectPermissionPanel(p){
+  if(!p?.id)return '';
+  const owner=Number(p.ownerId)>0&&Number(p.ownerId)===Number(state.currentUser?.id);
+  const roles=[['maintainer','维护者'],['member','成员'],['viewer','只读成员']];
+  const cells=(key,label)=>roles.map(([role,name])=>{
+    const locked=!key||role==='viewer'||!owner;
+    const checked=key&&projectRoleGrants(p,role)[key];
+    return `<td><input type="checkbox" aria-label="${name} · ${label}" data-grant="${key}" data-grant-role="${role}" ${checked?'checked':''} ${locked?'disabled':''}></td>`;
+  }).join('');
+  const rows=[...projectActions,['','管理共享模型']].map(([key,label])=>`<tr><th scope="row">${label}</th>${cells(key,label)}</tr>`).join('');
+  return paSection('权限管理','仅项目 Owner 可修改。成员管理员可审批申请、管理普通成员和只读成员，不能调整自己或维护者。共享模型仅由共享项目 Owner 维护。',
+    `<div class="pa-grants" data-role-policy><table><thead><tr><th>操作</th>${roles.map(([,name])=>`<th scope="col">${name}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`,
+    owner?'<button type="button" class="button primary small" data-save-grants>保存权限</button>':'');
+}
+async function saveProjectGrants(form,btn){
+  const p=state.data.projects.find(item=>item.id===form.dataset.projectFor);
+  if(!p||!p.ownerId||Number(p.ownerId)!==Number(state.currentUser?.id))return;
+  const body={revision:p.permissions?.revision||0};
+  for(const role of ['maintainer','member']){
+    body[role]=Object.fromEntries(projectActions.map(([key])=>[key,form.querySelector(`[data-grant-role="${role}"][data-grant="${key}"]`).checked]));
+  }
+  btn.disabled=true;
+  try{
+    const updated=await api('/api/projects/'+encodeURIComponent(p.id)+'/permissions',{method:'PUT',body:JSON.stringify(body)});
+    p.permissions=updated.permissions;
+    if(state.projectDraftFor===p.id){
+      state.projectDraft.permissions=updated.permissions;
+      state.projectDraftBase.permissions=updated.permissions;
+    }
+    toast('项目权限已保存','ok');
+  }catch(error){toast(error.message,'err')}finally{btn.disabled=false}
+}
+function applyDelegatedControls(form,p){
+  const grants=currentProjectGrants(p);
+  for(const [attr,key] of [['add','addRepo'],['edit','editRepo'],['delete','deleteRepo']]){
+    if(grants[key])form.querySelectorAll('[data-repo-'+attr+']').forEach(el=>{el.disabled=false;el.hidden=false});
+  }
+  if(!grants.manageMembers)return;
+  form.dataset.delegatedMembers='1';
+  const enable=el=>{el.disabled=false;el.hidden=false};
+  form.querySelectorAll('#addMember,[data-pa-submit],[data-pa-discard]').forEach(enable);
+  form.querySelectorAll('[data-member-row]').forEach(row=>{
+    const id=Number(row.querySelector('input[type="hidden"]')?.value);
+    const role=p.members.find(m=>Number(m.userId)===id)?.role;
+    if(id===Number(state.currentUser?.id)||role==='maintainer')return;
+    row.querySelectorAll('input,select,button').forEach(enable);
+    const opt=row.querySelector('option[value="maintainer"]');if(opt)opt.remove();
+  });
 }

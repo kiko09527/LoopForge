@@ -68,4 +68,49 @@ func TestRepositoryWritesRequireProjectOwner(t *testing.T) {
 	if code := call(owner, "DELETE", "/api/repositories?id=r1", ""); code != 200 {
 		t.Fatalf("owner delete: %d", code)
 	}
+
+	otherUser, _ := s.UserByLoginName("other")
+	managerCookie := session("manager")
+	manager, _ := s.UserByLoginName("manager")
+	p, _ := s.Project("p1")
+	p.Members = []domain.ProjectMember{{UserID: otherUser.ID, Role: "member"}, {UserID: manager.ID, Role: "maintainer"}}
+	if err := s.PutProject(p); err != nil {
+		t.Fatal(err)
+	}
+	policy := `{"member":{"addRepo":true},"maintainer":{"addRepo":true,"editRepo":true,"manageMembers":true,"editWorkflow":true}}`
+	check := func(want int, cookie *http.Cookie, method, path, body string) {
+		t.Helper()
+		if got := call(cookie, method, path, body); got != want {
+			t.Fatalf("%s %s expected %d got %d", method, path, want, got)
+		}
+	}
+	const path = "/api/projects/p1/permissions"
+	check(403, other, "PUT", path, policy)
+	check(403, managerCookie, "PUT", path, policy)
+	check(200, owner, "PUT", path, policy)
+	check(409, owner, "PUT", path, policy)
+	check(200, other, "POST", "/api/repositories", add)
+	check(403, other, "POST", "/api/repositories", add)
+	check(403, other, "PUT", "/api/repositories", add)
+	check(200, managerCookie, "PUT", "/api/repositories", add)
+	check(403, managerCookie, "DELETE", "/api/repositories?id=r1", "")
+	check(403, other, "PUT", "/api/workflows", `{"id":"forbidden","projectId":"p1"}`)
+	p, _ = s.Project("p1")
+	if !p.Grants(manager.ID).ManageMembers || p.Grants(otherUser.ID).EditWorkflow {
+		t.Fatal("incorrect grants")
+	}
+	if err := s.SetDelegatedMembers("p1", manager.ID, p.MembersVersion, nil); err == nil {
+		t.Fatal("manager removed self")
+	}
+	for i := range p.Members {
+		if p.Members[i].UserID == otherUser.ID {
+			p.Members[i].Role = "viewer"
+		}
+	}
+	if err := s.SetDelegatedMembers("p1", manager.ID, p.MembersVersion, p.Members); err != nil {
+		t.Fatal(err)
+	}
+	check(403, other, "POST", "/api/repositories", `{"id":"r2","projectId":"p1","repoUrl":"https://github.com/acme/second"}`)
+	check(200, owner, "PUT", path, `{"revision":1}`)
+	check(403, managerCookie, "PUT", "/api/repositories", add)
 }
