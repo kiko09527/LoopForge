@@ -248,7 +248,7 @@ func prepareDockerGitDistribution(ctx context.Context, root, imageID string) err
 	name := fmt.Sprintf("image-%x", key[:16])
 	if err := publishGitDistribution(filepath.Join(root, name), func(stage string) error {
 		args := []string{"run", "--rm", "--network", "none", "--read-only", "--cap-drop=ALL", "--security-opt", "no-new-privileges",
-			"--user", fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid()), "--mount", "type=bind,src=" + stage + ",dst=/git-install",
+			"--user", dockerWorkspaceUser(ctx), "--mount", "type=bind,src=" + stage + ",dst=/git-install",
 			"--entrypoint", "sh", imageID, "-ec", copyGitDistribution, "loopforge-git-install", "/git-install"}
 		if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil {
 			return fmt.Errorf("copy Git helpers from sandbox image: %w: %s", err, strings.TrimSpace(string(out)))
