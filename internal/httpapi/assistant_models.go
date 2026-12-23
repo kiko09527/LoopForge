@@ -254,11 +254,12 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		if h.repo != nil && c.Query("builtin") != "1" {
 			if current, signedIn := h.requestUser(c.Request, true); signedIn {
 				user, _ = h.repo.User(current.ID)
+				user = h.repo.FlashRelay.WithFlash(user, "", false)
 			}
 		}
 		models, pending := assistantModelsForEngine(c.Request.Context(), user, engine, false)
 		key, baseURL := assistantEngineCredential(user, engine)
-		result := assistantModelCatalog{Models: models, CustomModel: key != "" && baseURL != "", CursorModelsPending: pending}
+		result := assistantModelCatalog{Models: models, CustomModel: key != "" && baseURL != "" && !(engine == "dsh" && h.repo != nil && h.repo.FlashRelay.Shared(user)), CursorModelsPending: pending}
 		if len(models) > 0 {
 			result.Default = models[0].ID
 		}
@@ -271,6 +272,7 @@ func (h *assistantHandlers) models(c *gin.Context) {
 	user, signedIn := domain.User{}, false
 	if current, ok := h.requestUser(c.Request, true); ok {
 		user, signedIn = h.repo.User(current.ID)
+		user = h.repo.FlashRelay.WithFlash(user, "", false)
 	}
 	usingSharedKey := signedIn && shared && strings.TrimSpace(user.CodeBuddyAPIKey) == ""
 	if designer && key.SponsorID == user.ID {
@@ -311,6 +313,14 @@ func (h *assistantHandlers) models(c *gin.Context) {
 			invalidateAssistantEngineDiscoveryCache(user)
 		}
 		catalog.Engines = assistantEngineOptions(user, usingSharedKey)
+		if h.repo.FlashRelay.Shared(user) {
+			for i, opt := range catalog.Engines {
+				if opt.ID == "dsh" {
+					catalog.Engines[i].Personal = false
+					catalog.Engines[i].PlatformFlash = true
+				}
+			}
+		}
 		cloudPool := false
 		if h.engine != nil {
 			cloudPool, _ = h.engine.CloudPoolStatus()

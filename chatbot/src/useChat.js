@@ -803,6 +803,7 @@ export function useChat() {
   const availableExecutors = EXECUTORS.flatMap(item => {
     if (usesRunnerLogin(runner, item.id)) return [{ ...item, detail: "使用执行机器上的本机登录态。" }];
     const option = catalogEngines.find(engine => engine.id === item.id);
+    if (option?.platformFlash) return runnerId ? [] : [{ ...item, detail: "平台共享 · deepseek-flash" }];
     const configured = option?.configured ?? personalEngineConfigured(user, item.id);
     if (!configured && !(item.id === "codebuddy" && sponsoredModel)) return [];
     return [checkServerCLI && option?.serverMissing
@@ -898,6 +899,7 @@ export function useChat() {
   let modelCredentialSource = "";
   if (sponsored) modelCredentialSource = "平台共享模型";
   else if (usesRunnerLogin(runner, executor)) modelCredentialSource = "执行机器本机登录";
+  else if (catalogEngines.some(item => item.id === executor && item.platformFlash)) modelCredentialSource = "平台共享模型";
   else if (executor && personalEngineConfigured(user, executor)) {
     modelCredentialSource = codeBuddy ? "个人 API Key" : "个人凭据";
   }

@@ -54,11 +54,12 @@ func assistantModelEngine(id string) (engine, model string) {
 // assistantEngineOption is one entry of the chat composer's CLI switch.
 // Credential names the 个人配置 field that enables it.
 type assistantEngineOption struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Configured bool   `json:"configured"`
-	Personal   bool   `json:"personal"`
-	Credential string `json:"credential"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Configured    bool   `json:"configured"`
+	PlatformFlash bool   `json:"platformFlash,omitempty"`
+	Personal      bool   `json:"personal"`
+	Credential    string `json:"credential"`
 	// Missing and installable are reported only for a cloud chat hosted by this platform.
 	ServerMissing     bool                             `json:"serverMissing,omitempty"`
 	ServerInstallable bool                             `json:"serverInstallable,omitempty"`
@@ -266,6 +267,9 @@ func assistantEngineMissingKey(engine string) string {
 // assistantTurnUser checks personal credentials or the chosen runner login.
 func (h *assistantHandlers) assistantTurnUser(stored domain.User, model string, runnerLogin bool) (domain.User, string, string) {
 	engine, id := assistantModelEngine(model)
+	if engine == "dsh" && h.repo != nil && h.repo.FlashRelay.Shared(stored) && id != repo.SharedFlash {
+		return stored, "", "平台共享仅支持 " + repo.SharedFlash
+	}
 	if engine != assistantEngineCodeBuddy {
 		if id == "" {
 			id = assistantDefaultModel

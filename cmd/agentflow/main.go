@@ -152,6 +152,18 @@ func main() {
 		log.Fatal(err)
 	}
 	s.SetCredentialKeyring(keyring)
+	if os.Getenv("LOOPFORGE_SHARED_FLASH") == "1" {
+		var secret string
+		if _, err := fmt.Fscanln(os.Stdin, &secret); err != nil {
+			log.Fatal("shared model requires a token on stdin")
+		}
+		os.Stdin.Close()
+		relay, err := repo.StartFlashRelay(s, os.Getenv("LOOPFORGE_SHARED_BASE_URL"), secret)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer relay.Close()
+	}
 	if *credentialAction != "" {
 		if err := runCredentialAction(s, *credentialAction, os.Stdout); err != nil {
 			log.Fatal(err)

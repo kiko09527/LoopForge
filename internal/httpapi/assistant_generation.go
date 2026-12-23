@@ -91,6 +91,9 @@ func (h *assistantHandlers) startGeneration(c *gin.Context) {
 	if !h.bindTurnExecutionTarget(c, &req, stored.ID, old) {
 		return
 	}
+	if req.ExecutionTarget != nil && req.ExecutionTarget.RunnerID == "" {
+		stored = h.repo.FlashRelay.WithFlash(stored, "", true)
+	}
 	req.Model = h.assistantChatRequestModel(req, old, stored)
 	cliEngine, _ := assistantModelEngine(req.Model)
 	loginRunner := h.assistantLoginRunner(stored.ID, req.ExecutionTarget, cliEngine)
@@ -627,6 +630,7 @@ func (h *assistantHandlers) steerGeneration(c *gin.Context) {
 	}
 	loginRunner := h.assistantLoginRunner(stored.ID, &target, cliEngine)
 	runnerLogin := loginRunner.ID != ""
+	stored = h.repo.FlashRelay.WithFlash(stored, target.RunnerID, true)
 	user, model, refusal := h.assistantTurnUser(stored, model, runnerLogin)
 	if refusal != "" {
 		c.JSON(400, gin.H{"error": refusal})

@@ -191,6 +191,9 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 	if !h.bindTurnExecutionTarget(c, &req, stored.ID, old) {
 		return
 	}
+	if req.ExecutionTarget != nil && req.ExecutionTarget.RunnerID == "" {
+		stored = h.repo.FlashRelay.WithFlash(stored, "", true)
+	}
 	req.Model = h.assistantChatRequestModel(req, old, stored)
 	cliEngine, _ := assistantModelEngine(req.Model)
 	loginRunner := h.assistantLoginRunner(stored.ID, req.ExecutionTarget, cliEngine)

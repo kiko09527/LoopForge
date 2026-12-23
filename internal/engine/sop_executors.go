@@ -26,6 +26,7 @@ type sopExecutorAccess struct {
 	usesRunner      bool
 	execution       domain.TelemetryContext
 	sharedCodeBuddy bool
+	sharedFlash     bool
 }
 
 func (e *Engine) sopExecutorAccess(ec domain.TelemetryContext) sopExecutorAccess {
@@ -34,9 +35,11 @@ func (e *Engine) sopExecutorAccess(ec domain.TelemetryContext) sopExecutorAccess
 
 func newSOPExecutorAccess(s *repo.Store, ec domain.TelemetryContext) sopExecutorAccess {
 	user, _ := s.User(ec.ResponsibleUserID)
+	user = s.FlashRelay.WithFlash(user, ec.ExecutionRunnerID, false)
 	runner, _ := s.Runner(ec.ExecutionRunnerID)
 	return sopExecutorAccess{
 		user: user, runner: runner, usesRunner: ec.ExecutionRunnerID != "", execution: ec,
+		sharedFlash:     s.FlashRelay.Shared(user),
 		sharedCodeBuddy: resolveCodeBuddyCredential(s, user.ID).Sponsored,
 	}
 }
@@ -130,6 +133,12 @@ func (a sopExecutorAccess) hasCredential(kind string) bool {
 func (a sopExecutorAccess) credentialSource(kind string) string {
 	if a.runner.SupportsProvider(kind) && a.runnerLogin(kind) {
 		return "runner_login"
+	}
+	if kind == "dsh" && a.sharedFlash {
+		if a.usesRunner {
+			return ""
+		}
+		return "platform_shared"
 	}
 	if a.user.HasExecutorCredential(kind) {
 		return "personal"
