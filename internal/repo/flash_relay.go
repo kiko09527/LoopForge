@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -20,7 +21,7 @@ import (
 
 const catalogOnly = "catalog-only"
 
-// FlashRelay is local to a single server. Only the loopback relay holds
+// FlashRelay is local to a single server. Only the server relay holds
 // the upstream secret. Runner hosts must use their own credentials.
 type FlashRelay struct {
 	keys                    gatewayBox
@@ -43,7 +44,11 @@ func StartFlashRelay(s *Store, base, secret, project, model string) (*http.Serve
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || secret == "" || strings.ContainsAny(secret, " \r\n\t") {
 		return nil, errors.New("invalid shared model configuration")
 	}
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	host, err := sharedRelayHost(os.Getenv("LOOPFORGE_SHARED_RELAY_IP"))
+	if err != nil {
+		return nil, err
+	}
+	ln, err := net.Listen("tcp4", net.JoinHostPort(host, "0"))
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +69,7 @@ func StartFlashRelay(s *Store, base, secret, project, model string) (*http.Serve
 	}
 	s.FlashRelay = p
 	s.UsersRepo.sharedRelay = p
-	srv := &http.Server{Handler: p, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute}
+	srv := &http.Server{Handler: sameHostRelay(host, p), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: time.Minute}
 	go func() {
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Print("project model relay stopped")
@@ -190,4 +195,27 @@ func (p *FlashRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// A rootless Docker network can forward connections through the host's own
+// private address. Never expose the relay to other hosts on that network.
+func sharedRelayHost(raw string) (string, error) {
+	if raw == "" {
+		return "127.0.0.1", nil
+	}
+	ip := net.ParseIP(raw)
+	if ip.To4() == nil || (!ip.IsPrivate() && !ip.IsLoopback()) {
+		return "", errors.New("shared relay requires a private or loopback IPv4 address")
+	}
+	return ip.String(), nil
+}
+func sameHostRelay(host string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		peer, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil || peer != host {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

@@ -121,3 +121,29 @@ func TestSponsorControlsSharedModel(t *testing.T) {
 		t.Fatal("disable failed", err)
 	}
 }
+
+func TestFlashRelayHostBoundary(t *testing.T) {
+	if host, err := sharedRelayHost(""); err != nil || host != "127.0.0.1" {
+		t.Fatal(host, err)
+	}
+	for _, bad := range []string{"0.0.0.0", "::", "example.org", "192.0.2.1"} {
+		if _, err := sharedRelayHost(bad); err == nil {
+			t.Fatal(bad)
+		}
+	}
+	host, err := sharedRelayHost("10.0.0.9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := sameHostRelay(host, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	for peer, want := range map[string]int{"10.0.0.9:1234": 204, "10.0.0.8:1234": 403, "": 403} {
+		r := httptest.NewRequest("POST", "/", nil)
+		r.RemoteAddr = peer
+		r.Header.Set("X-Forwarded-For", host)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatal(peer, w.Code)
+		}
+	}
+}
