@@ -75,6 +75,7 @@ func (h *agentToolGateway) gitCredential(ctx context.Context, s *AgentToolSessio
 	}
 	result := gitCredentialResult{Username: cred.GitUsername(), Password: cred.Token, Platform: cred.Platform}
 	s.rememberGitCredential(host, cred.Platform, result.Username, cred.Token)
+	result.Username, result.Password = gitwork.GitBasicAuth(host, result.Username, result.Password)
 	if !cred.ExpiresAt.IsZero() {
 		result.PasswordExpiryUTC = cred.ExpiresAt.Unix()
 	}
@@ -178,6 +179,7 @@ func gitSecretForms(username, token string) []string {
 		}
 	}
 	add(token)
+	add(strings.TrimRight(base64.StdEncoding.EncodeToString([]byte(token+":x-oauth-basic")), "="))
 	add(url.QueryEscape(token))
 	add(url.PathEscape(token))
 	for _, user := range []string{username, domain.GitTokenHTTPUser, "oauth2"} {

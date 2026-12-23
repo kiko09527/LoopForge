@@ -59,6 +59,7 @@ func prepareRunGitBinding(ctx context.Context, sandbox Sandbox, command CommandS
 			if host, ok := gitwork.GitCredentialScope(request.Params.Protocol, request.Params.Host); ok && ctx.Err() == nil {
 				if credential, ok := secrets[host]; ok {
 					result = gitCredentialReply{Username: credential.GitUsername(), Password: credential.Token, Platform: credential.Platform}
+					result.Username, result.Password = gitwork.GitBasicAuth(host, result.Username, result.Password)
 					if !credential.ExpiresAt.IsZero() {
 						result.PasswordExpiryUTC = credential.ExpiresAt.Unix()
 					}
@@ -123,7 +124,7 @@ func redactRunGitSecrets(text string, credentials RunCredentials) string {
 		if credential.Token == "" {
 			continue
 		}
-		for _, secret := range []string{credential.Token, url.QueryEscape(credential.Token), url.PathEscape(credential.Token), strings.TrimRight(base64.StdEncoding.EncodeToString([]byte(credential.GitUsername()+":"+credential.Token)), "=")} {
+		for _, secret := range []string{credential.Token, strings.TrimRight(base64.StdEncoding.EncodeToString([]byte(credential.Token+":x-oauth-basic")), "="), url.QueryEscape(credential.Token), url.PathEscape(credential.Token), strings.TrimRight(base64.StdEncoding.EncodeToString([]byte(credential.GitUsername()+":"+credential.Token)), "=")} {
 			text = strings.ReplaceAll(text, secret, "[redacted]")
 		}
 	}

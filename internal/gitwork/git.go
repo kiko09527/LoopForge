@@ -106,6 +106,7 @@ func command(ctx context.Context, workspace string, sshEnv map[string]string, ar
 		cmd.Env = WithEnvValue(cmd.Env, gitHTTPHostEnv, endpoint.Authority)
 		cmd.Env = WithEnvValue(cmd.Env, gitHTTPURLHostEnv, urlHost)
 		cmd.Env = WithEnvValue(cmd.Env, gitHTTPSchemeEnv, endpoint.Scheme)
+		credential.Username, credential.Token = GitBasicAuth(endpoint.Scope(), credential.Username, credential.Token)
 		cmd.Env = WithEnvValue(cmd.Env, gitHTTPUserEnv, credential.Username)
 		cmd.Env = WithEnvValue(cmd.Env, gitHTTPPassEnv, credential.Token)
 	}
