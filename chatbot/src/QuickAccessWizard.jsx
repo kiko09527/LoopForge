@@ -774,7 +774,11 @@ export default function QuickAccessWizard({
   const [newProjectKey, setNewProjectKey] = useState("");
   const [idTouched, setIdTouched] = useState(false);
   const [keyTouched, setKeyTouched] = useState(false);
-  const [repoUrl, setRepoUrl] = useState("");
+  const [presets, setPresets] = useState([]);
+  const [selection, setSelection] = useState([]);
+  const creation = useRef(null);
+  const showPresets = projectMode === "create" && presets.length > 0;
+  const [manualUrl, setRepoUrl] = useState("");
   const [repoBranch, setRepoBranch] = useState("main");
   const [bindRepoNow, setBindRepoNow] = useState(true);
   const [makeDefaultRepo, setMakeDefaultRepo] = useState(true);
@@ -913,7 +917,9 @@ export default function QuickAccessWizard({
     [availableWorkflows, selectedWorkflowId],
   );
 
-  const parsedRepo = useMemo(() => parseGongfengRepo(repoUrl, gongfengHost), [repoUrl, gongfengHost]);
+  const repoUrl = showPresets ? selection[0]?.url || "" : manualUrl;
+  const parsedRepo = useMemo(() => (showPresets && globalThis.LoopForgeGitHTTPRepository(repoUrl)) ||
+    parseGongfengRepo(repoUrl, gongfengHost), [repoUrl, gongfengHost, showPresets]);
   useEffect(() => {
     if (!open) return;
     let current = true;
@@ -938,6 +944,8 @@ export default function QuickAccessWizard({
     setGitHttpHosts([]);
     setCompletedSummary(null);
     setBindRepoNow(true);
+    setSelection([]);
+    creation.current = null;
     setPreviewTab("stages");
     setIdTouched(false);
     setKeyTouched(false);
@@ -949,17 +957,20 @@ export default function QuickAccessWizard({
     async function load() {
       setLoading(true);
       try {
-        const [projectsRes, reposRes, workflowsRes, agentsRes] =
+        const [projectsRes, reposRes, workflowsRes, agentsRes, catalog] =
           await Promise.all([
             api("/api/projects").catch(() => projects),
             api("/api/repositories").catch(() => []),
             api("/api/workflows").catch(() => []),
             api("/api/agents").catch(() => []),
+            api("/api/project-repository-catalog").catch(() => null),
           ]);
         if (!active) return;
         const nextProjects = Array.isArray(projectsRes)
           ? projectsRes
           : projects;
+        setPresets(Array.isArray(catalog) ? catalog : []);
+        if (catalog === null) setError(uiText("工程清单加载失败，请重新打开快速接入。", "Could not load repositories. Reopen Quick access."));
         setCatalogProjects(nextProjects);
         setRepositories(Array.isArray(reposRes) ? reposRes : []);
         const nextWorkflows = Array.isArray(workflowsRes) ? workflowsRes : [];
@@ -1093,12 +1104,12 @@ export default function QuickAccessWizard({
   }, [open, saving, verifyingGit, onClose]);
 
   useEffect(() => {
-    if (projectMode !== "create" || !parsedRepo) return;
+    if (showPresets || projectMode !== "create" || !parsedRepo) return;
     if (!newProjectName.trim()) setNewProjectName(parsedRepo.name);
     if (!idTouched)
       setNewProjectId(slugifyProjectId(parsedRepo.name) || "my-project");
     if (!keyTouched) setNewProjectKey(deriveProjectKey(parsedRepo.name));
-  }, [parsedRepo, projectMode, newProjectName, idTouched, keyTouched]);
+  }, [showPresets, parsedRepo, projectMode, newProjectName, idTouched, keyTouched]);
 
   useEffect(() => {
     if (!open || projectMode !== "existing" || !currentProject) return;
@@ -1279,7 +1290,9 @@ export default function QuickAccessWizard({
             `项目标识「${id}」已被现有项目使用，请换一个标识。`,
             `A project already uses the ID "${id}". Choose a different ID.`,
           ));
-        targetProject = await write(
+        // Reuse successful writes when retrying a partially saved project.
+        if (creation.current?.id !== id) creation.current = { id, links: new Map() };
+        creation.current.project ??= await write(
           "/api/projects",
           {
             id,
@@ -1293,6 +1306,7 @@ export default function QuickAccessWizard({
           },
           "POST",
         );
+        targetProject = creation.current.project;
       } else if (
         targetProject &&
         targetProject.workflowId !== sopId &&
@@ -1306,7 +1320,22 @@ export default function QuickAccessWizard({
       }
 
       let boundRepo = defaultRepo;
-      if (bindRepoNow && parsedRepo && targetProject?.id && !repoBindBlocked) {
+      if (bindRepoNow && showPresets && targetProject?.id) {
+        const { links } = creation.current;
+        for (const preset of selection) {
+          if (links.has(preset.url)) continue;
+          const info = globalThis.LoopForgeGitHTTPRepository(preset.url) || parseGongfengRepo(preset.url, gongfengHost);
+          if (!info) throw new Error(uiText("无效的工程地址 ", "Invalid repository URL ") + preset.name);
+          const saved = await write("/api/repositories", {
+            projectId: targetProject.id, provider: info.provider, name: preset.name,
+            gongfengProjectId: ["http", "https"].includes(info.provider) ? "" : info.project,
+            webUrl: info.webUrl, cloneUrl: info.cloneUrl, repoUrl: preset.url,
+            defaultBranch: preset.defaultBranch,
+          });
+          links.set(preset.url, saved);
+        }
+        boundRepo = links.get(selection[0]?.url);
+      } else if (bindRepoNow && parsedRepo && targetProject?.id && !repoBindBlocked) {
         const existingRepo = (repositories || []).find(
           (repo) =>
             repo.projectId === targetProject.id &&
@@ -1325,7 +1354,7 @@ export default function QuickAccessWizard({
               gongfengProjectId: parsedRepo.project,
               webUrl: parsedRepo.webUrl || existingRepo.webUrl,
               cloneUrl: parsedRepo.cloneUrl,
-              defaultBranch: repoBranch.trim() || "main",
+              defaultBranch: projectMode === "create" ? "master" : repoBranch.trim() || "main",
               repoUrl: repoUrl.trim(),
             },
             "PUT",
@@ -1338,7 +1367,7 @@ export default function QuickAccessWizard({
             gongfengProjectId: parsedRepo.project,
             webUrl: parsedRepo.webUrl,
             cloneUrl: parsedRepo.cloneUrl,
-            defaultBranch: repoBranch.trim() || "main",
+            defaultBranch: projectMode === "create" ? "master" : repoBranch.trim() || "main",
             repoUrl: repoUrl.trim(),
           });
         }
@@ -1835,7 +1864,7 @@ export default function QuickAccessWizard({
                             type="button"
                             role="tab"
                             aria-selected={projectMode === "create"}
-                            onClick={() => setProjectMode("create")}
+                            onClick={() => { setProjectMode("create"); setBindRepoNow(true); }}
                           >
                             <HarnessIcon name="sparkles" size={14} />
                             {uiText("新建项目", "Create a project")}
@@ -1953,7 +1982,7 @@ export default function QuickAccessWizard({
                             <strong>
                               {projectMode === "existing" && projectRepos.length
                                 ? uiText("为该项目添加 GitHub 仓库", "Add a repository to this project")
-                                : uiText("绑定默认 GitHub 仓库", "Link a default repository")}
+                                : showPresets ? uiText("选择工程", "Select repositories") : uiText("绑定默认 GitHub 仓库", "Link a default repository")}
                             </strong>
                             <span
                               key={String(bindRepoNow)}
@@ -1964,7 +1993,7 @@ export default function QuickAccessWizard({
                                   ? uiText("旧项目可直接追加新仓库，复用已有流程与角色；留空则沿用现有仓库", "Add a repository and reuse the project's workflows and roles. Leave the URL blank to keep its current repositories.")
                                   : uiText("沿用项目现有仓库与流程", "Keep this project's repositories and workflows.")
                                 : bindRepoNow
-                                  ? uiText("粘贴 Git HTTP(S) 链接或 Git SSH 地址，自动设为项目默认仓库", "Paste a Git HTTP(S) or SSH clone URL to set the project's default repository.")
+                                  ? showPresets ? uiText("可多选，首个选中的工程为默认仓库。", "The first selection becomes the default repository.") : uiText("粘贴 Git HTTP(S) 链接或 Git SSH 地址，自动设为项目默认仓库", "Paste a Git HTTP(S) or SSH clone URL to set the project's default repository.")
                                   : uiText("已跳过，可在派发需求或项目配置中再绑定", "You can link a repository later when dispatching an issue or in Project settings.")}
                             </span>
                           </div>
@@ -2016,6 +2045,21 @@ export default function QuickAccessWizard({
                                   </div>
                                 </div>
                               ) : null}
+                              {showPresets ? <>
+                                <div className="qa-preset-actions">
+                                  {uiText("已选", "Selected")} {selection.length} / {presets.length}
+                                  <button type="button" className="qa-link-btn" onClick={() => setSelection([...selection, ...presets.filter(r => !selection.includes(r))])}>{uiText("全选", "Select all")}</button>
+                                  <button type="button" className="qa-link-btn" onClick={() => setSelection([])}>{uiText("清空", "Clear")}</button>
+                                </div>
+                                <div className="qa-presets">
+                                  {presets.map(r => <label className="qa-preset" key={r.url}>
+                                    <input type="checkbox" checked={selection.includes(r)}
+                                      onChange={e => setSelection(e.target.checked ? [...selection, r] : selection.filter(item => item !== r))}/>
+                                    <span><b>{r.name}</b><small>{r.description}</small></span>
+                                    <code>{selection[0] === r && uiText("默认 · ", "Default · ")}{r.defaultBranch}</code>
+                                  </label>)}
+                                </div>
+                              </> : <>
                               <div className="qa-repo-grid">
                                 <label className="qa-field">
                                   <span className="qa-label">
@@ -2033,7 +2077,7 @@ export default function QuickAccessWizard({
                                 </label>
                                 <div className="qa-field">
                                   <span className="qa-label">{uiText("默认分支", "Default branch")}</span>
-                                  <HarnessSelect
+                                  {projectMode === "create" ? <code>master</code> : <HarnessSelect
                                     value={repoBranch}
                                     options={branches}
                                     onChange={setRepoBranch}
@@ -2041,7 +2085,7 @@ export default function QuickAccessWizard({
                                     allowCustom
                                     searchPlaceholder={uiText("选择或输入分支名…", "Select or enter a branch name…")}
                                     ariaLabel={uiText("默认分支", "Default branch")}
-                                  />
+                                  />}
                                 </div>
                               </div>
                               {projectMode === "existing" &&
@@ -2073,6 +2117,7 @@ export default function QuickAccessWizard({
                                   <code>git@gitlab.com:group/repo.git</code>{uiText("。", ".")}
                                 </p>
                               )}
+                              </>}
                               {selectedRepo?.provider === "ssh" && sshKeysLoaded && !repoAccess.ready ? (
                                 <p className="qa-hint is-error" role="alert">
                                   {sshCredentials.error

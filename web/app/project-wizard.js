@@ -28,7 +28,7 @@ let projectWizard=null;
 function projectWizardStepIndex(step){return projectWizardSteps().findIndex(s=>s.id===step)}
 function projectWizardProject(){const id=projectWizard?.projectId;return id?(state.data.projects||[]).find(p=>p.id===id)||null:null}
 function projectWizardRepos(){const id=projectWizard?.projectId;return id?(state.data.repositories||[]).filter(r=>r.projectId===id):[]}
-function blankProjectWizardRepo(){return {url:'',branch:'main',integrate:''}}
+function blankProjectWizardRepo(){return {url:'',branch:'master',integrate:''}}
 
 function openProjectWizard(){
   if(projectWizard){focusProjectWizard();return}
@@ -50,12 +50,18 @@ function projectWizardMark(step,done){
   const w=projectWizard;
   if(done){w.done[step]=true;delete w.skipped[step]}else{w.skipped[step]=true;delete w.done[step]}
 }
-function projectWizardEnter(step){
+async function projectWizardEnter(step){
   const w=projectWizard;if(!w)return;
   w.step=step;w.error='';w.focus='title';w.repo=blankProjectWizardRepo();
   const project=projectWizardProject();
   if(project&&(step==='members'||step==='tapd')){w.draft=projectDraftFrom(project);w.base=clone(w.draft)}
   if(step==='done')w.done.done=true;
+  if(step==='repos'&&!w.catalog){
+    await projectWizardRequest(async()=>{
+      w.catalog=await api('/api/project-repository-catalog');
+    },pwText('加载工程清单失败：','Could not load repositories: '));
+    return;
+  }
   renderProjectWizard();
 }
 async function closeProjectWizard(opt={}){
@@ -103,29 +109,46 @@ async function projectWizardCreate(){
   projectWizardMark('basic',true);
   renderAll();
   toast(pwText(`项目已创建 · 标识 ${w.projectId} · Key ${stored.key||value.key}`,`Project created · ID ${w.projectId} · Key ${stored.key||value.key}`),'ok');
-  projectWizardEnter('repos');
+  await projectWizardEnter('repos');
   return true;
 }
 async function projectWizardAddRepo(){
   const w=projectWizard,project=projectWizardProject();if(!w||w.saving||!project)return false;
-  const url=String(w.repo.url||'').trim(),info=parseGongfengRepoURL(url);
-  if(!info)return projectWizardFail(url?'请输入有效的 Git HTTP(S) 链接或 Git SSH 地址。':'请先粘贴 Git 仓库地址','repoUrl');
-  const transportOnly=['ssh','http','https'].includes(info.provider);
-  if(projectWizardRepos().some(r=>transportOnly?r.cloneUrl===info.cloneUrl:r.gongfengProjectId===info.project))return projectWizardFail(pwText(`仓库 ${repoDisplayPath(info,info.project)} 已经绑定到这个项目`,`Repository ${repoDisplayPath(info,info.project)} is already linked to this project`),'repoUrl');
-  const payload={projectId:project.id,provider:info.provider||'gongfeng',name:info.name,gongfengProjectId:transportOnly?'':info.project,webUrl:info.webUrl,cloneUrl:info.cloneUrl,defaultBranch:String(w.repo.branch||'').trim()||'main',integrateBranch:String(w.repo.integrate||'').trim(),localPath:'',repoUrl:url};
+  const {items,invalid,duplicate,first}=globalThis.LoopForgeRepoBatch(w.repo.url,url=>w.catalog?.length?globalThis.LoopForgeGitHTTPRepository(url)||parseGongfengRepoURL(url):parseGongfengRepoURL(url));
+  if(invalid)return projectWizardFail(pwText(`第 ${invalid} 行请输入有效的 Git HTTP(S) 链接或 Git SSH 地址。`,`Invalid Git URL on line ${invalid}.`),'repoUrl');
+  if(duplicate)return projectWizardFail(pwText(`第 ${duplicate} 行与第 ${first} 行仓库重复`,`Duplicate repository on lines ${first} and ${duplicate}`),'repoUrl');
+  if(!items.length)return projectWizardFail('请先粘贴 Git 仓库地址','repoUrl');
+  const existing=projectWizardRepos();
+  const payloads=[];
+  for(const {info,url} of items){
+    const transportOnly=['ssh','http','https'].includes(info.provider);
+    if(existing.some(r=>r.cloneUrl===info.cloneUrl||(!transportOnly&&r.gongfengProjectId===info.project)))return projectWizardFail(pwText(`仓库 ${repoDisplayPath(info,info.project)} 已经绑定到这个项目`,`Repository ${info.name} is already linked to this project`),'repoUrl');
+    payloads.push({projectId:project.id,provider:info.provider||'gongfeng',name:info.name,gongfengProjectId:transportOnly?'':info.project,webUrl:info.webUrl,cloneUrl:info.cloneUrl,defaultBranch:w.catalog?.find(r=>r.url===url)?.defaultBranch||'master',integrateBranch:String(w.repo.integrate||'').trim(),localPath:'',repoUrl:url});
+  }
   const makeDefault=projectNeedsDefaultRepository(project);
-  let defaultError='';
-  const repo=await projectWizardRequest(async()=>{
-    const saved=await api('/api/repositories',{method:'POST',body:JSON.stringify(payload)});
-    const list=state.data.repositories||(state.data.repositories=[]),ri=list.findIndex(r=>r.id===saved.id);
-    if(ri>=0)list[ri]=saved;else list.push(saved);
-    if(makeDefault){try{await saveProjectDefaultRepository(project,saved.id)}catch(err){defaultError='仓库已保存，设为默认失败：'+err.message}}
-    return saved;
+  let count=0;
+  const ok=await projectWizardRequest(async()=>{
+    for(const payload of payloads){
+      let saved;
+      try{saved=await api('/api/repositories',{method:'POST',body:JSON.stringify(payload)})}
+      catch(err){throw new Error(pwText(`已添加 ${count} 个，${payload.name} 添加失败。已保留未添加的地址。`,`Added ${count}. Failed at ${payload.name}. Remaining URLs kept. `)+err.message)}
+      const list=state.data.repositories||(state.data.repositories=[]);
+      list.push(saved);
+      count++;
+      w.repo.url=items.slice(count).map(item=>item.url).join('\n');
+      if(makeDefault&&count===1){
+        try{await saveProjectDefaultRepository(project,saved.id)}
+        catch(err){throw new Error('仓库已保存，设为默认失败：'+err.message)}
+      }
+    }
+    return true;
   });
-  if(!repo||projectWizard!==w)return false;
+  if(projectWizard!==w)return false;
+  if(count)renderAll();
+  if(!ok)return false;
   w.repo=blankProjectWizardRepo();w.focus='repoUrl';
-  renderAll();renderProjectWizard();
-  toast(defaultError||(makeDefault?'仓库已保存，并设为默认仓库':'仓库已保存'),defaultError?'err':'ok');
+  renderProjectWizard();
+  toast(pwText(`已添加 ${count} 个仓库`,`Added ${count} repositories`),'ok');
   return true;
 }
 async function projectWizardRemoveRepo(repoId){
@@ -269,22 +292,51 @@ function projectWizardBasicHTML(w){
   return projectWizardHeadHTML(w,'基本信息','只需填写项目名称即可创建，其余都有默认值。')+`<div class="pw-pane">${identity}${defaults}</div>`;
 }
 function projectWizardRepoHint(url){
-  const raw=String(url||'').trim(),info=raw?parseGongfengRepoURL(raw):null;
+  const raw=String(url||'').trim();
+  const {items,invalid,duplicate}=globalThis.LoopForgeRepoBatch(url,parseGongfengRepoURL);
+  if(invalid||duplicate)return pwText(`请检查第 ${invalid||duplicate} 行，地址无效或重复`,`Invalid or duplicate URL on line ${invalid||duplicate}`);
+  if(items.length>1)return pwText(`已识别 ${items.length} 个仓库`,`Detected ${items.length} repositories`);
+  const info=items[0]?.info;
   if(!raw)return pwText('例如 https://github.com/owner/repo 或 git clone http://git.example.org/team/repo.git','For example, https://github.com/owner/repo or git clone http://git.example.org/team/repo.git');
   if(info?.provider==='ssh')return pwText(`识别为 Git SSH · <b>${escapeHTML(info.name)}</b>。请平台管理员在「平台管理 → Git 主机信任」登记主机公钥，并在个人配置中添加 Git SSH 密钥。`,`Detected Git SSH · <b>${escapeHTML(info.name)}</b>. Register the host key under Platform Admin → Git Host Trust and add a Git SSH key in Personal Settings.`);
   return info?pwText(`识别为 <b>${escapeHTML(info.name)}</b> · ${escapeHTML(repoDisplayPath(info,info.project))}`,`Detected <b>${escapeHTML(info.name)}</b> · ${escapeHTML(repoDisplayPath(info,info.project))}`):'请输入 Git HTTP(S) 链接或 Git SSH 地址';
+}
+function projectPresetList(w,repos,project){
+  const selected=w.repo.url.split('\n').filter(Boolean);
+  const rows=w.catalog.map((r,i)=>{
+    const linked=repos.some(repo=>repo.cloneUrl===r.url);
+    const isDefault=!project.defaultRepositoryId&&selected[0]===r.url;
+    return `<label class="pw-preset"><input type="checkbox" data-pw-preset="${i}" ${linked||selected.includes(r.url)?'checked':''} ${linked||w.saving?'disabled':''}><span><b>${escapeHTML(r.name)}</b><small>${escapeHTML(r.description)}</small></span><code>${isDefault?pwText('默认 · ','Default · '):''}${escapeHTML(r.defaultBranch)}</code></label>`;
+  }).join('');
+  return `<div class="pw-preset-actions">${pwText(`已选 ${selected.length} / ${w.catalog.length}`,`Selected ${selected.length} / ${w.catalog.length}`)}<button type="button" class="pw-btn pw-btn-outline pw-btn-sm" data-pw-action="all">${pwText('全选','Select all')}</button><button type="button" class="pw-btn pw-btn-outline pw-btn-sm" data-pw-action="clear">${pwText('清空','Clear')}</button></div><div class="pw-presets">${rows}</div>`;
+}
+function projectWizardSelectPreset(action){
+  const w=projectWizard;
+  if(!w?.catalog||w.saving)return;
+  const selected=new Set(w.repo.url.split('\n').filter(Boolean));
+  if(action==='clear')selected.clear();
+  else if(action==='all'){
+    const linked=new Set(projectWizardRepos().map(r=>r.cloneUrl));
+    for(const r of w.catalog)if(!linked.has(r.url))selected.add(r.url);
+  }else{
+    const url=w.catalog[Number(action)].url;
+    if(selected.has(url))selected.delete(url);else selected.add(url);
+  }
+  w.repo.url=[...selected].join('\n');
+  renderProjectWizard();
 }
 function projectWizardReposHTML(w){
   const project=projectWizardProject()||{},repos=projectWizardRepos();
   const list=repos.map(r=>{const path=r.cloneUrl||r.gongfengProjectId||'',name=r.name||path||r.id,shown=repoDisplayPath(parseGongfengRepoURL(globalThis.LoopForgeGitRepositoryReference(r)),path);return `<div class="pw-repo" data-pw-repo="${escapeHTML(r.id)}"><span class="pw-repo-ic">${pwIcon('repo',14,1.9)}</span><b title="${escapeHTML(name)}">${escapeHTML(name)}</b><code title="${escapeHTML(shown)}">${escapeHTML(shown)}</code><small>${escapeHTML(r.defaultBranch||'main')}</small>${r.integrateBranch?`<small title="集成分支">${escapeHTML(r.integrateBranch)}</small>`:''}${r.id===project.defaultRepositoryId?'<small class="is-def">默认</small>':''}<button type="button" class="pw-repo-rm" data-pw-repo-remove="${escapeHTML(r.id)}" title="移除" aria-label="${escapeHTML(pwText(`移除仓库 ${name}`,`Remove repository ${name}`))}">${pwIcon('x',14)}</button></div>`}).join('');
   const body=(list?`<div class="pw-repo-list">${list}</div>`:'')
-    +'<div data-github-repositories></div>'
-    +pwField('Git 仓库地址',`<input class="pw-input pw-mono" id="pwRepoUrl" name="repoUrl" value="${escapeHTML(w.repo.url)}" placeholder="https://github.com/owner/repo" spellcheck="false" autocomplete="off">`,{for:'pwRepoUrl',hint:projectWizardRepoHint(w.repo.url),hintAttrs:' data-pw-repo-hint'})
-    +`<div class="pw-row2">${pwField('主分支',`<input class="pw-input pw-mono" id="pwRepoBranch" name="repoBranch" value="${escapeHTML(w.repo.branch)}" placeholder="main" spellcheck="false">`,{for:'pwRepoBranch'})}${pwField('集成分支',`<input class="pw-input pw-mono" id="pwRepoIntegrate" name="repoIntegrate" value="${escapeHTML(w.repo.integrate)}" placeholder="可选" spellcheck="false">`,{for:'pwRepoIntegrate'})}</div>`
-    +`<div><button type="button" class="pw-btn pw-btn-outline pw-btn-sm" data-pw-action="add-repo"${w.saving?' disabled':''}>＋ 添加仓库</button></div>`;
+    +(!w.catalog ? (w.saving?pwText('加载中…','Loading…'):'<button type="button" class="pw-btn" data-pw-action="retry-catalog">'+pwText('重试','Retry')+'</button>') : w.catalog.length ? projectPresetList(w,repos,project) :
+    '<div data-github-repositories></div>'
+    +pwField('Git 仓库地址',`<textarea class="pw-input pw-mono" id="pwRepoUrl" name="repoUrl" rows="4" placeholder="https://github.com/owner/repo" spellcheck="false" autocomplete="off" ${w.saving?'disabled':''}>${escapeHTML(w.repo.url)}</textarea>`,{for:'pwRepoUrl',hint:projectWizardRepoHint(w.repo.url),hintAttrs:' data-pw-repo-hint'})
+    +`<div class="pw-row2">${pwField('主分支',`<input class="pw-input pw-mono" id="pwRepoBranch" name="repoBranch" value="master" readonly>`,{for:'pwRepoBranch'})}${pwField('集成分支',`<input class="pw-input pw-mono" id="pwRepoIntegrate" name="repoIntegrate" value="${escapeHTML(w.repo.integrate)}" placeholder="可选" spellcheck="false">`,{for:'pwRepoIntegrate'})}</div>`
+    +`<div><button type="button" class="pw-btn pw-btn-outline pw-btn-sm" data-pw-action="add-repo"${w.saving?' disabled':''}>＋ 添加仓库（支持批量）</button></div>`);
   const projectName=escapeHTML(project.name||'');
   return projectWizardHeadHTML(w,'代码仓库',pwText('Agent 执行 LOOP 时会克隆这些仓库并在工作分支上提交。第一个仓库会自动设为默认。','Agents clone these repositories and commit to work branches when a LOOP runs. The first repository becomes the default.'))
-    +`<div class="pw-pane"><p class="pw-note is-ok">✓ ${pwText(`项目「${projectName}」已创建。仓库添加后立即生效，也可以先跳过。`,`Project “${projectName}” was created. You can add repositories now or skip this step.`)}</p>${pwCard(pwText('绑定代码仓库','Link a repository'),pwText('粘贴仓库地址，自动识别名称','Paste the Git URL to detect the repository name'),pwPill(repos.length?pwText(`已绑定 ${repos.length} 个`,`Linked: ${repos.length}`):pwText('未绑定','No repositories linked'),repos.length?'ok':''),body)}</div>`;
+    +`<div class="pw-pane"><p class="pw-note is-ok">✓ ${pwText(`项目「${projectName}」已创建。仓库添加后立即生效，也可以先跳过。`,`Project “${projectName}” was created. You can add repositories now or skip this step.`)}</p>${pwCard(pwText('绑定代码仓库','Link a repository'),w.catalog?.length?pwText('勾选需要的工程，点击下一步绑定。','Select repositories and click Next to link them.'):pwText('每行一个地址，可批量添加。首个仓库为默认，主分支固定为 master。','One URL per line. First repository is default. Branch fixed to master.'),pwPill(repos.length?pwText(`已绑定 ${repos.length} 个`,`Linked: ${repos.length}`):pwText('未绑定','No repositories linked'),repos.length?'ok':''),body)}</div>`;
 }
 function projectWizardPeoplePill(d){const count=projectPeopleIds(d).length;return pwPill(pwText(`${count} 位`,`People: ${count}`),count>1?'ok':'',' data-pw-people-pill')}
 function projectWizardMembersHTML(w){
@@ -364,8 +416,8 @@ function renderProjectWizard(){
   }
   document.body?.classList?.add('pw-open');
   bindUserSearches(host);
-  if(w.step==='repos'&&typeof mountGitHubRepoPicker==='function')mountGitHubRepoPicker(host.querySelector('[data-github-repositories]'),repository=>{
-    w.repo.url=repository.html_url;w.repo.branch=repository.default_branch||'main';
+  if(w.step==='repos'&&w.catalog?.length===0&&typeof mountGitHubRepoPicker==='function')mountGitHubRepoPicker(host.querySelector('[data-github-repositories]'),repository=>{
+    w.repo.url=[w.repo.url.trim(),repository.html_url].filter(Boolean).join('\n');
     const url=host.querySelector('[name="repoUrl"]'),branch=host.querySelector('[name="repoBranch"]');
     url.value=w.repo.url;branch.value=w.repo.branch;syncProjectWizardField(url);
   });
@@ -404,6 +456,12 @@ function bindProjectWizardHost(host){
   };
   host.addEventListener('input',onField);
   host.addEventListener('change',onField);
+  host.addEventListener('change',e=>{
+    const index=e.target?.dataset?.pwPreset;
+    if(index===undefined)return;
+    projectWizardSelectPreset(index);
+    host.querySelector(`[data-pw-preset="${index}"]`)?.focus({preventScroll:true});
+  });
   let downOnBackdrop=false;
   host.addEventListener('mousedown',e=>{downOnBackdrop=e.target?.matches?.('[data-pw-backdrop]')});
   host.addEventListener('click',e=>{
@@ -414,7 +472,9 @@ function bindProjectWizardHost(host){
     const rmRepo=t.closest('[data-pw-repo-remove]');if(rmRepo){projectWizardRemoveRepo(rmRepo.dataset.pwRepoRemove);return}
     const rmMember=t.closest('[data-pw-member-remove]');if(rmMember){projectWizardRemoveMember(Number(rmMember.dataset.pwMemberRemove));return}
     const action=t.closest('[data-pw-action]')?.dataset.pwAction;
-    if(action==='next')projectWizardNext();
+    if(action==='retry-catalog')projectWizardEnter('repos');
+    else if(action==='all'||action==='clear')projectWizardSelectPreset(action);
+    else if(action==='next')projectWizardNext();
     else if(action==='skip')projectWizardSkip();
     else if(action==='back')projectWizardBack();
     else if(action==='cancel'||action==='close')closeProjectWizard({force:w.step==='done'});
@@ -426,7 +486,7 @@ function bindProjectWizardHost(host){
   host.addEventListener('keydown',e=>{
     if(e.key!=='Enter'||e.isComposing||!projectWizard)return;
     const name=e.target?.name;
-    if(name==='repoUrl'||name==='repoBranch'||name==='repoIntegrate'){e.preventDefault();projectWizardAddRepo()}
+    if(name==='repoIntegrate'||(name==='repoUrl'&&(e.ctrlKey||e.metaKey))){e.preventDefault();projectWizardAddRepo()}
     else if(name==='name'||name==='tapdWorkspaceId'||name==='tapdIterationId'){e.preventDefault();projectWizardNext()}
   });
 }

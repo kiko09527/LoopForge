@@ -21,6 +21,7 @@ const { project, user, apiMock, writeMock, mockState } = vi.hoisted(() => {
       gitHubCredentialConfigured: false, codeBuddyApiKeyConfigured: false,
       ...mockState.savedCredentials,
     } : { ...user, gitHttpCredentialsConfigured: Boolean(mockState.httpCredentials.length) }];
+  if (path === "/api/project-repository-catalog") return mockState.presets || [];
   if (path === "/api/projects") return [project];
   if (path === "/api/repositories") return [];
   if (path === "/api/users/1/git-ssh-keys") return mockState.sshKeys || [];
@@ -401,6 +402,44 @@ describe("QuickAccessWizard", () => {
     mockState.unconfigured = false;
   });
 
+  test("lists all presets and retries only unfinished links", async () => {
+    mockState.presets = Array.from({ length: 16 }, (_, i) => ({
+      name: "service" + i, description: "模块" + i,
+      url: "http://git.internal.test/team/service" + i + ".git", defaultBranch: i === 12 ? "main" : "master",
+    }));
+    const action = userEvent.setup();
+    writeMock.mockClear();
+    const original = writeMock.getMockImplementation();
+    let fail = true;
+    writeMock.mockImplementation(async (path, body, method) => {
+      if (path === "/api/repositories" && body.name === "service0" && fail) {
+        fail = false;
+        throw new Error("temporary failure");
+      }
+      return original(path, body, method);
+    });
+    try {
+      render(<QuickAccessWizard open user={user} projects={[project]} projectId="p1" onClose={vi.fn()} onCompleted={vi.fn()} onOpenView={vi.fn()} />);
+      await action.click(await screen.findByRole("button", { name: "下一步" }));
+      await action.click(await screen.findByRole("tab", { name: /新建项目/ }));
+      expect(screen.getAllByText(/^模块/)).toHaveLength(16);
+      await action.type(screen.getByPlaceholderText("例如：智能网关"), "Demo");
+      await action.click(screen.getByText("service12"));
+      await action.click(screen.getByText("service0"));
+      await action.click(screen.getByRole("button", { name: "下一步" }));
+      await action.click(await screen.findByRole("button", { name: "完成接入" }));
+      await screen.findByText(/temporary failure/);
+      await action.click(screen.getByRole("button", { name: "完成接入" }));
+      await screen.findByText("快速接入已完成");
+      expect(writeMock.mock.calls.filter(([url,,method]) => url === "/api/projects" && method === "POST")).toHaveLength(1);
+      expect(writeMock.mock.calls.filter(([url]) => url === "/api/repositories").map(([,r]) => r.defaultBranch)).toEqual(["main","master","master"]);
+    } finally {
+      mockState.presets = [];
+      writeMock.mockImplementation(original);
+      writeMock.mockClear();
+    }
+  });
+
   test("creates a project, binds a parsed repository, and previews roles", async () => {
     mockState.failClone = true;
     const userAction = userEvent.setup();
@@ -444,7 +483,7 @@ describe("QuickAccessWizard", () => {
         provider: "github",
         gongfengProjectId: "github:team/repo",
         cloneUrl: "https://github.com/team/repo.git",
-        defaultBranch: "main",
+        defaultBranch: "master",
       }),
     );
     const roleWrites = writeMock.mock.calls.filter(([path]) => path === "/api/agents");

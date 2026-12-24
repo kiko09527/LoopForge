@@ -358,6 +358,18 @@ func (h *catalogHandlers) saveRepository(c *gin.Context, v domain.Repository) {
 	}
 	save := h.repo.PutRepository
 	if c.GetBool("newRepository") {
+		// A preset controls new links only. Existing branch settings remain editable.
+		presets, err := repositoryCatalog()
+		if err != nil {
+			c.JSON(500, gin.H{"error": "工程清单配置错误"})
+			return
+		}
+		for _, preset := range presets {
+			if strings.TrimSuffix(preset.URL, ".git") == strings.TrimSuffix(v.CloneURL, ".git") {
+				v.DefaultBranch = preset.DefaultBranch
+				break
+			}
+		}
 		save = h.repo.InsertRepository
 	}
 	if err := save(v); err != nil {

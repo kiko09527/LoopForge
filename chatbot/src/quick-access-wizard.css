@@ -1744,3 +1744,12 @@
     stroke-dashoffset: 0;
   }
 }
+
+.qa-preset-actions { display:flex; align-items:center; gap:12px; font-size:13px; }
+.qa-presets { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr)); gap:8px; }
+.qa-preset { display:flex; gap:8px; align-items:center; padding:8px; border:1px solid color-mix(in srgb,currentColor 18%,transparent); border-radius:8px; cursor:pointer; }
+.qa-preset:has(:checked) { border-color:#667aea; background:rgba(102,122,234,.09); }
+.qa-preset input[type=checkbox] { flex:none; width:16px; height:16px; margin:0; accent-color:#5267de; }
+.qa-preset span { flex:1; min-width:0; overflow-wrap:anywhere; font-size:13px; }
+.qa-preset small { display:block; margin-top:3px; font-size:12px; opacity:.8; }
+.qa-preset code { flex:none; font-size:11px; }

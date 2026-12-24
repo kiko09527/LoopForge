@@ -125,3 +125,20 @@ globalThis.LoopForgeGongfengRepository = function parseManagedRepository(raw, ho
   const cloneUrl = ssh && !managedHost.includes(':') ? `git@${managedHost}:${path}.git` : webUrl + '.git';
   return {provider:'gongfeng', project:path, name:segments.at(-1), webUrl, cloneUrl};
 };
+
+// Both project wizards validate the entire list before saving the first link.
+globalThis.LoopForgeRepoBatch = function(raw, parse) {
+  const items = [], seen = new Map();
+  for (const [index, line] of String(raw || '').split(/\r?\n/).entries()) {
+    const url = line.trim();
+    if (!url) continue;
+    const info = parse(url);
+    const row = index + 1;
+    if (!info) return {items, invalid:row};
+    const key = info.cloneUrl;
+    if (seen.has(key)) return {items, duplicate:row, first:seen.get(key)};
+    seen.set(key, row);
+    items.push({url, info, row});
+  }
+  return {items};
+};

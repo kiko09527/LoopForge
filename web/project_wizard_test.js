@@ -74,6 +74,7 @@ const ctx = {
   window:{addEventListener(type,fn){if(type==="hashchange")hashListener=fn}},
   setTimeout:()=>0,
   api:async(url,init)=>{
+    if(url==="/api/project-repository-catalog")return ctx.presets||[];
     const body=init&&init.body?JSON.parse(init.body):null;
     requests.push({url,method:(init&&init.method)||"GET",body});
     if(pending)await pending;
@@ -189,7 +190,7 @@ function assertFooterLayout(step){
   assert.equal(requests[0].body.gongfengProjectId,"github:example/web-console");
   assert.equal(requests[0].body.provider,"github");
   assert.equal(requests[0].body.name,"web-console");
-  assert.equal(requests[0].body.defaultBranch,"main");
+  assert.equal(requests[0].body.defaultBranch,"master");
   assert.equal(requests[0].body.integrateBranch,"agentflow/integration");
   assert.equal(requests[1].url,"/api/projects");assert.equal(requests[1].method,"PUT");
   assert.equal(requests[1].body.defaultRepositoryId,"r9");
@@ -398,5 +399,20 @@ function assertFooterLayout(step){
   assert.equal(W().step,"done");
   assert.doesNotMatch(html(),/data-pw-summary="tapd"/);
   await ctx.closeProjectWizard({force:true});
+  ctx.presets=Array.from({length:20},(_,i)=>({
+    name:"service"+i,description:"业务"+i,url:"http://git.internal.test/team/service"+i+".git",defaultBranch:i===12?"main":"master",
+  }));
+  ctx.openProjectWizard();W().draft.name="Catalog Project";
+  await ctx.projectWizardNext();
+  assert.equal((html().match(/data-pw-preset=/g)||[]).length,20);
+  assert.equal(W().repo.url,"");
+  ctx.projectWizardSelectPreset("all");
+  assert.equal(W().repo.url.split("\n").length,20);
+  ctx.projectWizardSelectPreset("clear");
+  ctx.projectWizardSelectPreset("12");ctx.projectWizardSelectPreset("0");
+  requests.length=0;
+  await ctx.projectWizardNext();
+  assert.equal(W().step,"members");
+  assert.deepEqual(requests.filter(r=>r.url==="/api/repositories").map(r=>[r.body.name,r.body.defaultBranch]),[["service12","main"],["service0","master"]]);
   console.log("project wizard passed");
 })().catch(err=>{console.error(err);process.exitCode=1;});

@@ -452,6 +452,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/project-join-requests/:id/approve", api.projects.approveJoinRequest)
 	g.POST("/api/project-join-requests/:id/reject", api.projects.rejectJoinRequest)
 	g.POST("/api/project-join-requests/:id/withdraw", api.projects.withdrawJoinRequest)
+	g.GET("/api/project-repository-catalog", api.catalog.projectRepositoryCatalog)
 	g.GET("/api/repositories", api.catalog.repositories)
 	g.POST("/api/repositories", api.catalog.repositories)
 	g.PUT("/api/repositories", api.catalog.repositories)
