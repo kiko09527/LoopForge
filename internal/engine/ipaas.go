@@ -1,0 +1,202 @@
+package engine
+
+import (
+	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Stored as a reserved run-scoped script for compatibility with workflow
+// snapshots. It is intercepted before any shell or runner dispatch.
+const deployScript = "loopforge:ipaas-deploy:v1"
+
+type deployTarget struct{ URL, Branch, SHA string }
+type deployRequest struct {
+	Project, Issue, Run, Node string
+	Actor                     int64
+	Attempt                   int
+	Targets                   []deployTarget
+}
+
+func deployBatch(ctx context.Context, socket string, req deployRequest, notify func(string)) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 26*time.Minute)
+	defer cancel()
+	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", socket)
+	if err != nil {
+		return "", errors.New("无法连接平台部署服务")
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	if err = json.NewEncoder(conn).Encode(req); err != nil {
+		return "", errors.New("部署请求未确认，重跑节点核对原批次")
+	}
+	decoder := json.NewDecoder(conn)
+	for {
+		var msg struct {
+			Progress, Report string
+			Success          bool
+		}
+		if err = decoder.Decode(&msg); err != nil {
+			return "", errors.New("部署连接中断，重跑节点核对原批次")
+		}
+		if msg.Progress != "" {
+			notify(msg.Progress)
+			continue
+		}
+		if msg.Report == "" {
+			return "", errors.New("缺少部署结果")
+		}
+		if !msg.Success {
+			return msg.Report, errors.New("部署未全部成功，测试暂停。请查看部署报告后重跑此节点")
+		}
+		return msg.Report, nil
+	}
+}
+
+func (e *Engine) deployIssue(ctx context.Context, r domain.Run, wf domain.WorkflowDefinition, node domain.WorkflowNode, root string, attempt int, notify func(string)) (string, error) {
+	socket := os.Getenv("LOOPFORGE_DEPLOY_SOCKET")
+	ec := r.ExecutionContext
+	if node.Type != "script" || node.ExecutionRunnerID != "" || node.OnFailure == "reject" || socket == "" || ec.IsEvolutionReplay() || ec.SharedScheduleID != "" || ec.IssueID == "" || e.defaultExecutionRunner(r) != "" || node.RunOnWorkspaceRebuild || node.ExecutionScope == "repositories" {
+		return "", errors.New("自动部署仅支持已启用部署服务的服务器本地需求 LOOP，禁止回放或远程执行")
+	}
+	// Every parallel path must meet here or follow the deployment.
+	if err := checkDeployGraph(wf, node.ID); err != nil {
+		return "", err
+	}
+	upstream := false
+	for _, edge := range wf.Edges {
+		if edge.Target == node.ID {
+			nr := r.Nodes[edge.Source]
+			if nr == nil || nr.Status != "succeeded" {
+				return "", errors.New("部署前必须完成所有上游检查")
+			}
+			upstream = true
+		}
+	}
+	if !upstream {
+		return "", errors.New("请将自动化部署连接在开发、评审和构建检查之后")
+	}
+	project, ok := e.repo.Project(ec.ProjectID)
+	if !ok || !project.HasMember(ec.ResponsibleUserID) {
+		return "", errors.New("部署需要项目成员身份")
+	}
+	actor, ok := e.repo.User(ec.ResponsibleUserID)
+	if !ok || actor.Disabled() {
+		return "", errors.New("部署负责人不可用")
+	}
+	issue, ok := e.repo.Issue(ec.IssueID)
+	if !ok || issue.ProjectID != project.ID || issue.DeliveryLocked() || issue.Completed() || issue.Status == "cancelled" {
+		return "", errors.New("需求不可部署")
+	}
+	req := deployRequest{Project: project.ID, Issue: issue.ID, Actor: ec.ResponsibleUserID, Run: r.ID, Node: node.ID, Attempt: attempt}
+	allowed := map[string]bool{}
+	for _, id := range issue.EffectiveRepositoryIDs() {
+		allowed[id] = true
+	}
+	var catalog []struct{ URL, Name string }
+	data, err := os.ReadFile(os.Getenv("LOOPFORGE_REPOSITORY_CATALOG_FILE"))
+	if err != nil || json.Unmarshal(data, &catalog) != nil {
+		return "", errors.New("工程清单不可用")
+	}
+	names := map[string]string{}
+	for _, c := range catalog {
+		names[c.URL] = c.Name
+	}
+	ctx = gitwork.WithWorkspaceCheckoutRoot(ctx, root)
+	var changed []domain.RepositoryContext
+	var skipped []string
+	for _, rc := range r.RepositoryContexts() {
+		if rc.ReadOnly || rc.AlignOnly {
+			skipped = append(skipped, rc.Name+"（只读）")
+			continue
+		}
+		repo, ok := e.repo.Repository(rc.RepositoryID)
+		if !ok || repo.ProjectID != project.ID || repo.CloneURL != rc.CloneURL || names[rc.CloneURL] == "" || !allowed[rc.RepositoryID] || !existingDevelopmentBranch(rc) || rc.WorkBranch == repo.DefaultBranch || rc.WorkBranch == repo.IntegrateBranch || rc.WorkspaceDir != "" && !filepath.IsLocal(rc.WorkspaceDir) {
+			return "", fmt.Errorf("%s 未通过需求、仓库或开发分支校验", rc.Name)
+		}
+		dir := repositoryWorkspacePath(root, rc)
+		dirty, err := gitwork.DeploymentChanges(ctx, dir)
+		if err != nil {
+			return "", fmt.Errorf("%s 无法确认变更范围，停止部署", rc.Name)
+		}
+		if !dirty {
+			skipped = append(skipped, names[rc.CloneURL]+"（未变更）")
+			continue
+		}
+		changed = append(changed, rc)
+	}
+	if len(r.RepositoryContexts()) == 0 {
+		return "", errors.New("缺少需求仓库")
+	}
+	report := fmt.Sprintf("## 测试环境部署 · %s\n项目 %s · 负责人 #%d · 运行 %s · 第 %d 次\n", issue.ID, project.ID, req.Actor, r.ID, attempt)
+	if len(skipped) > 0 {
+		report += "\n跳过 " + strings.Join(skipped, "、") + "\n"
+	}
+	for _, rc := range changed {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		dir := repositoryWorkspacePath(root, rc)
+		sha, err := gitwork.PushForDeployment(withRepositoryGit(ctx, rc), dir, rc.CloneURL, rc.WorkBranch, "LoopForge: "+issue.ID, rc.RequireExistingWorkBranch)
+		if err != nil {
+			return report, fmt.Errorf("%s: %w", rc.Name, err)
+		}
+		req.Targets = append(req.Targets, deployTarget{rc.CloneURL, rc.WorkBranch, sha})
+		notify(fmt.Sprintf("%s · %s · 已推送 %s", names[rc.CloneURL], rc.WorkBranch, sha))
+	}
+	if len(req.Targets) > 0 {
+		result, deployErr := deployBatch(ctx, socket, req, notify)
+		report += "\n" + result
+		err = deployErr
+		if err != nil {
+			report += "\n\n" + err.Error()
+		}
+	} else {
+		report += "\n没有待部署变更。"
+	}
+	if saveErr := e.repo.PutComment(domain.IssueComment{ID: fmt.Sprintf("deploy-%d", time.Now().UnixNano()), IssueID: issue.ID, AuthorType: "agent", AuthorID: "ipaas-release-engineer", Body: report}); saveErr != nil {
+		notify("需求评论写入失败，请在运行记录查看部署报告")
+	}
+	return report, err
+}
+
+func checkDeployGraph(wf domain.WorkflowDefinition, id string) error {
+	related := map[string]bool{id: true}
+	for _, forward := range []bool{true, false} {
+		seen := map[string]bool{id: true}
+		stack := []string{id}
+		for len(stack) > 0 {
+			last := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			for _, edge := range wf.Edges {
+				from, to := edge.Source, edge.Target
+				if !forward {
+					from, to = to, from
+				}
+				if from == last && !seen[to] {
+					seen[to] = true
+					related[to] = true
+					stack = append(stack, to)
+				}
+			}
+		}
+	}
+	for _, n := range wf.Nodes {
+		if !related[n.ID] {
+			return errors.New("请将所有并行分支接到部署前或部署后，避免与部署同时运行")
+		}
+		if n.ID != id && strings.TrimSpace(n.Script) == deployScript {
+			return errors.New("每条 LOOP 只需一个自动化部署节点")
+		}
+	}
+	return nil
+}

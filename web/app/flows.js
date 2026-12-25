@@ -336,6 +336,8 @@ function sopDeclaredArtifacts(wf){
   }));
   return out;
 }
+const IPAAS_SCRIPT='loopforge:ipaas-deploy:v1';
+function isDeploymentNode(n){return n.type==='script'&&n.script?.trim()===IPAAS_SCRIPT}
 function addNode(type,opts={}){
   if(!state.workflow)return toast('流程尚未加载');
   if(flowReadOnly())return toast(flowReadOnlyReason());
@@ -351,11 +353,14 @@ function addNode(type,opts={}){
     return;
   }
   flowHistory.record();
+  const deployment=type==='ipaas';
+  if(deployment)type='script';
   const labels={agent:'新 Agent 节点',script:'脚本节点',approval:'人工门禁',sop:'LOOP 节点'};
   const firstSOP=type==='sop'?sopWorkflowChoices(state.workflow.id)[0]:null;
   const agentId=type==='agent'?(opts.agentId||workflowAgents()[0]?.id||''):'';
   const agent=agentId?workflowAgent(agentId):null;
   const node={id:uid(type),name:firstSOP?.name||(opts.agentId&&agent?.name)||labels[type]||'新节点',type,agentId,sopWorkflowId:firstSOP?.id||'',scriptLanguage:type==='script'?'shell':'',script:type==='script'?"printf 'passed\\n'":'',executionScope:'run',artifactOutputs:firstSOP?sopDeclaredArtifacts(firstSOP):[],rejectTo:'',onFailure:'fail',retryStrategy:'targeted_fix',carryOver:['failed_checks','last_error','upstream_artifacts'],maxAttempts:1,maxReworks:3,position:at};
+  if(deployment)Object.assign(node,{name:'自动化部署',script:IPAAS_SCRIPT});
   state.workflow.nodes.push(node);
   dirty();openNodeDrawer(node.id);
 }
@@ -520,6 +525,7 @@ function nodeMeta(n){
     }
     return {kind:'agent',subtitle,tags};
   }
+  if(isDeploymentNode(n))return {kind:'script',subtitle:'iPaaS · 测试环境',tags:[{text:'并行部署'},{text:'12 分钟'}]};
   if(n.type==='script'){
     const line=(n.script||'').trim().split('\n')[0];
     return {kind:'script',subtitle:n.scriptLanguage==='python'?'Python 脚本':'Shell 脚本',tags:[line?{text:line,mono:true}:{text:'未配置脚本',warn:true}]};
@@ -1499,10 +1505,11 @@ function renderProperties(){
     const scriptLines=(n.script||'').trim()?n.script.trim().split('\n').length:0;
     const scriptCountText=scriptLines?`已编写 ${scriptLines} 行 (${n.scriptLanguage==='python'?'Python':'Shell'})`:'未配置 (点击编写)';
     const scriptPreview=scriptLines?`<div class="script-snippet-preview" id="previewScriptNodeEditor" title="点击在代码编辑器中修改"><code>${escapeHTML(n.script.slice(0, 120))}${n.script.length>120?'…':''}</code></div>`:'';
-    const scriptPane=n.type==='script'?`<div class="fd-row2"><div class="fd-field"><label>脚本语言</label><select class="select" data-p="scriptLanguage"><option value="shell" ${n.scriptLanguage!=='python'?'selected':''}>Shell</option><option value="python" ${n.scriptLanguage==='python'?'selected':''}>Python</option></select></div><div class="fd-field"><label>执行范围</label><select class="select" data-p="executionScope"><option value="run" ${n.executionScope!=='repositories'?'selected':''}>Run 工作区</option><option value="repositories" ${n.executionScope==='repositories'?'selected':''}>每个代码仓库</option></select></div></div><div class="fd-field"><label>脚本内容</label><button type="button" class="script-editor-launch-btn btn-open-code-editor" id="openScriptNodeEditor"><span>${flowPalette.icon('code',14)} 打开代码编辑器编写脚本</span><span class="script-btn-badge">${scriptCountText}</span></button>${scriptPreview}<p class="prop-hint">逐仓库执行时会自动进入每个仓库根目录，无需手写 cd。</p></div>`:'';
+    const deployment=isDeploymentNode(n);
+    const scriptPane=deployment?`<div class="fd-field"><label>测试环境 · 批量发布</label><p class="prop-hint">把所有开发、评审和构建检查接到本节点之前，测试接在之后。仅用于服务器本地执行的需求 LOOP。</p><p class="prop-hint">自动提交并推送变更到需求开发分支。按工程同名匹配 iPaaS 服务，全批预检通过后并行发布。跳过只读和未变更工程。</p><p class="prop-hint">每 20 秒查询一次，12 分钟未成功则阻止下游测试。结果写入需求评论。重跑时跳过已成功的相同版本，查询异常时续查原流水线。</p></div>`:n.type==='script'?`<div class="fd-row2"><div class="fd-field"><label>脚本语言</label><select class="select" data-p="scriptLanguage"><option value="shell" ${n.scriptLanguage!=='python'?'selected':''}>Shell</option><option value="python" ${n.scriptLanguage==='python'?'selected':''}>Python</option></select></div><div class="fd-field"><label>执行范围</label><select class="select" data-p="executionScope"><option value="run" ${n.executionScope!=='repositories'?'selected':''}>Run 工作区</option><option value="repositories" ${n.executionScope==='repositories'?'selected':''}>每个代码仓库</option></select></div></div><div class="fd-field"><label>脚本内容</label><button type="button" class="script-editor-launch-btn btn-open-code-editor" id="openScriptNodeEditor"><span>${flowPalette.icon('code',14)} 打开代码编辑器编写脚本</span><span class="script-btn-badge">${scriptCountText}</span></button>${scriptPreview}<p class="prop-hint">逐仓库执行时会自动进入每个仓库根目录，无需手写 cd。</p></div>`:'';
     const approvalPane=n.type==='approval'?`${flowApproverPane(n)}<div class="fd-field"><label>需要确认什么（可选）</label><textarea class="input" rows="4" data-p="taskPrompt" placeholder="例如：检查 MR 的改动范围和测试结果，确认可以上线">${escapeHTML(n.taskPrompt||'')}</textarea><p class="prop-hint">确认步骤会停在「待我确认」，批准后才继续；这段说明会和上下游一起展示给确认人。</p></div><div class="fd-field"><label>${lfT('当前连接','Current connections')}</label>${flowGateConnectionList(flowGateConnections(n))}<p class="prop-hint">${lfT('若希望门禁控制某一步，请在画布上把门禁连到对应的前后步骤。','Connect the gate to the appropriate steps to control when they run.')}</p></div>`:'';
     const nodePromptPane=n.type==='agent'?flowFold('nodePrompt','节点提示词','本节点额外要求',`<div class="fd-field"><label>${lfT('本节点补充提示词（可选）','Additional prompt for this step (optional)')}</label><textarea class="input" rows="4" data-p="nodePrompt" placeholder="${escapeHTML(lfT('例如：只检查登录限流相关代码，并补充边界测试','Example: Only check login rate-limiting code and add boundary tests'))}">${escapeHTML(n.nodePrompt||'')}</textarea><p class="prop-hint">${lfT('执行时会追加到角色 Prompt 后面；同一个角色可以在不同节点使用不同要求。','Appended after the role prompt at runtime; the same role can use different instructions on different steps.')}</p></div>`,false):'';
-    const scriptArtifacts=n.type==='script'?`<div class="fd-field"><label>本节点产物契约</label><div id="artifactContractRows">${artifactRowsHTML(n)}</div><button type="button" class="fd-btn ghost sm" id="addSOPHandoff">${flowPalette.icon('plus',13)}<span>增加产物</span></button></div>`:'';
+    const scriptArtifacts=!deployment&&n.type==='script'?`<div class="fd-field"><label>本节点产物契约</label><div id="artifactContractRows">${artifactRowsHTML(n)}</div><button type="button" class="fd-btn ghost sm" id="addSOPHandoff">${flowPalette.icon('plus',13)}<span>增加产物</span></button></div>`:'';
     const knowledgeBtn=n.type==='agent'?`<div class="fd-field"><button type="button" id="nodeKnowledgeRefs" class="fd-btn ghost sm">${flowPalette.icon('layers',13)}<span>关联知识库 · ${(n.knowledgeRefs||[]).length}</span></button><p class="prop-hint">为当前节点指定要检索的个人知识库连接器（若角色开启了「接入我的知识库」则自动取并集，同一连接器以节点指定的子知识库范围为准），引用会标记在产物里。</p></div>`:'';
     const runnerProjectId=!catalogGeneric(state.workflow)?state.workflow.projectId:'';
     // Folded after the failure section so name, role and on-failure stay in the first screen.
@@ -1516,23 +1523,25 @@ function renderProperties(){
     const fail=`<section class="fd-sec"><div class="fd-sec-h"><span class="fd-sec-t">失败后</span></div><div class="fd-sec-b"><div class="fd-seg fd-seg-full" role="radiogroup" aria-label="失败后"><button type="button" role="radio" data-fail="fail" class="${wantReject?'':'active'}" aria-checked="${!wantReject}">${flowPalette.icon('stop',13)}<span>停下来</span></button><button type="button" role="radio" data-fail="reject" class="${wantReject?'active':''}" aria-checked="${wantReject}">${flowPalette.icon('rotate',13)}<span>打回重做</span></button></div>${wantReject?`<div class="fd-field"><label>打回到</label><select id="rejectTarget" class="select"><option value="">${flowRejectTargets(n).length?'请选择上游步骤':'没有可打回的上游步骤'}</option>${targets}</select><p class="prop-hint">只能打回到上游步骤：重置目标步骤及其下游后重跑。也可以从节点的「失败打回」出口直接拖线。</p></div>`:'<p class="prop-hint">重试用尽后标记失败；运行页可以人工通过该节点继续下游。</p>'}</div></section>`;
     const metric=n.type==='sop'?'<p class="prop-hint">子 LOOP 容器不重复计入阶段耗时；请在子流程的实际执行节点上标注统计阶段。</p>':`<div class="fd-field"><label>效能统计阶段</label><select class="select" data-p="metricStage"><option value="" ${!n.metricStage?'selected':''}>未标注（旧流程兼容推断）</option><option value="clarification" ${n.metricStage==='clarification'?'selected':''}>需求澄清</option><option value="development" ${n.metricStage==='development'?'selected':''}>研发</option><option value="testing" ${n.metricStage==='testing'?'selected':''}>测试</option><option value="none" ${n.metricStage==='none'?'selected':''}>不计入阶段耗时</option></select><p class="prop-hint">保存后的新 Run 会冻结此标记；历史 Run 不会被新配置改写。</p></div>`;
     const adv=flowFold('adv','高级','重试 · 返工 · 统计',`<div class="fd-row2"><div class="fd-field"><label>单轮最多试几次</label><input class="input" type="number" min="1" max="9" data-p="maxAttempts" value="${n.maxAttempts||1}"></div><div class="fd-field"><label>最多返工几轮</label><input class="input" type="number" min="1" max="20" data-p="maxReworks" value="${n.maxReworks||3}"></div></div><div class="fd-field"><label>返工策略</label><select class="select" data-p="retryStrategy"><option value="targeted_fix" ${n.retryStrategy!=='full_redo'?'selected':''}>只修失败项</option><option value="full_redo" ${n.retryStrategy==='full_redo'?'selected':''}>整步重做</option></select></div>${n.type==='script'?`<label class="fd-check"><input type="checkbox" data-p="runOnWorkspaceRebuild" ${n.runOnWorkspaceRebuild?'checked':''}><span>工作区重建时先执行（脚本需可重复执行）</span></label>`:''}${metric}`,false);
-    host.innerHTML=`${flowDrawerHead(n,kind,FLOW_NODE_TYPES[kind].label)}<div class="fd-db">${main}${gates}${fail}${runnerPane}${nodeMentionsPane(n)}${flowRoutingPane(n)}${adv}</div><div class="fd-df"><span class="fd-df-hint"><kbd>F2</kbd> 重命名 · <kbd>⌘D</kbd> 复制 · <kbd>Del</kbd> 删除 · <kbd>⌘Z</kbd> 撤销</span></div>`;
+    host.innerHTML=`${flowDrawerHead(n,kind,FLOW_NODE_TYPES[kind].label)}<div class="fd-db">${main}${deployment?'':gates+fail+runnerPane+nodeMentionsPane(n)+flowRoutingPane(n)+adv}</div><div class="fd-df"><span class="fd-df-hint"><kbd>F2</kbd> 重命名 · <kbd>⌘D</kbd> 复制 · <kbd>Del</kbd> 删除 · <kbd>⌘Z</kbd> 撤销</span></div>`;
     bindNodeProperties(host,n);
-    bindNodeMentions(host,n);
-    if(n.type==='approval')bindFlowApproverPane(host,n);
-    const inherited=n.type==='agent'?lfT('跟随角色或项目执行设置','Follow role or project execution settings'):lfT('跟随项目执行设置','Follow project execution settings');
-    const runnerSelect=host.querySelector('#flowExecutionRunner');
-    const syncRunnerWarning=()=>{
-      const warning=host.querySelector('#flowExecutionRunnerWarning');if(!warning||!runnerSelect)return;
-      warning.textContent=flowRunnerExecutorWarning(n,runnerSelect.runnerOptions,runnerSelect.value);
-      warning.hidden=!warning.textContent;
-    };
-    void loadProjectRunnerOptions(runnerSelect,runnerProjectId,n.executionRunnerId||'',inherited).then(syncRunnerWarning);
-    runnerSelect?.addEventListener('change',syncRunnerWarning);
-    host.querySelector('#nodeKnowledgeRefs')?.addEventListener('click',()=>window.editKnowledgeRefs(state.workflow.projectId||state.projectFilter,n.knowledgeRefs||[],refs=>{
-      if(flowReadOnly() || !state.workflow?.nodes.includes(n))throw new Error('流程版本已切换，请重新选择知识库');
-      flowHistory.record();n.knowledgeRefs=refs;dirty();renderProperties();
-    }));
+    if(!deployment){
+      bindNodeMentions(host,n);
+      if(n.type==='approval')bindFlowApproverPane(host,n);
+      const inherited=n.type==='agent'?lfT('跟随角色或项目执行设置','Follow role or project execution settings'):lfT('跟随项目执行设置','Follow project execution settings');
+      const runnerSelect=host.querySelector('#flowExecutionRunner');
+      const syncRunnerWarning=()=>{
+        const warning=host.querySelector('#flowExecutionRunnerWarning');if(!warning||!runnerSelect)return;
+        warning.textContent=flowRunnerExecutorWarning(n,runnerSelect.runnerOptions,runnerSelect.value);
+        warning.hidden=!warning.textContent;
+      };
+      void loadProjectRunnerOptions(runnerSelect,runnerProjectId,n.executionRunnerId||'',inherited).then(syncRunnerWarning);
+      runnerSelect?.addEventListener('change',syncRunnerWarning);
+      host.querySelector('#nodeKnowledgeRefs')?.addEventListener('click',()=>window.editKnowledgeRefs(state.workflow.projectId||state.projectFilter,n.knowledgeRefs||[],refs=>{
+        if(flowReadOnly() || !state.workflow?.nodes.includes(n))throw new Error('流程版本已切换，请重新选择知识库');
+        flowHistory.record();n.knowledgeRefs=refs;dirty();renderProperties();
+      }));
+    }
   }
   host.querySelector('#closeNodeDrawer')?.addEventListener('click',closeNodeDrawer);
   const del=host.querySelector('#deletePropertyNode');if(del)del.onclick=()=>removeNode(n.id);

@@ -1,0 +1,10 @@
+[Unit]
+Description=LoopForge local deployment requests
+[Socket]
+ListenStream=/run/loopforge-deploy.sock
+SocketUser=loopforge
+SocketMode=0600
+Accept=yes
+MaxConnections=16
+[Install]
+WantedBy=sockets.target

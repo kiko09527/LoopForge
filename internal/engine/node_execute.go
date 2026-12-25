@@ -967,6 +967,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if reported != nil {
 				reported.reset()
 			}
+			if strings.TrimSpace(node.Script) == deployScript {
+				return e.deployIssue(ctx, current, wf, node, sb.Workspace(), executionAttempt, func(msg string) {
+					sink(domain.TelemetryEvent{Category: "script", Name: "deployment.progress", Phase: "progress", Message: msg})
+				})
+			}
 			script := node.Script
 			language := node.ScriptLanguage
 			if node.Type == "command" {

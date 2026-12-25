@@ -1,0 +1,23 @@
+[Unit]
+Description=LoopForge deployment request
+[Service]
+User=ipaas
+Group=loopforge
+StandardInput=socket
+StandardOutput=journal
+ExecStart=/usr/bin/python3 -I -B /opt/loopforge/bin/ipaas-bridge.py
+Environment=IPAAS_CLIENT=/opt/ipaas-deploy/scripts/deploy.py
+Environment=IPAAS_HISTORY=/var/lib/loopforge-releases/history.db
+Environment=LOOPFORGE_REPOSITORY_CATALOG_FILE=/opt/loopforge/project-repositories.json
+StateDirectory=loopforge-releases
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+InaccessiblePaths=-/etc/loopforge -/var/lib/loopforge -/run/docker.sock
+PrivateDevices=true
+RuntimeMaxSec=26min
