@@ -5,6 +5,7 @@ import { loadApp, settle } from '../lib/load-app.mjs';
 test('project wizard creates a project, binds a repository, skips optional steps, and renders summary', async (t) => {
   const app = await loadApp();
   t.after(app.close);
+  app.router.get('/api/project-repository-catalog', []);
   app.router.post('/api/projects', (call) => ({ ...call.body, id: call.body.id, key: call.body.key }));
   app.router.post('/api/repositories', (call) => ({ ...call.body, id: 'repo-new' }));
   app.router.put('/api/projects', (call) => call.body);
@@ -30,7 +31,8 @@ test('project wizard creates a project, binds a repository, skips optional steps
   assert.equal(app.router.calls.find(c => c.method === 'POST' && c.path === '/api/projects').body.name, 'Web Console');
 
   input('repoUrl', 'https://github.com/example/web-console');
-  input('repoBranch', 'main');
+  assert.equal(host().querySelector('[name=repoBranch]').readOnly,true);
+  assert.equal(host().querySelector('[name=repoBranch]').value,'master');
   input('repoIntegrate', 'develop');
   assert.match(host().querySelector('[data-pw-repo-hint]').textContent, /web-console/i);
   host().querySelector('[data-pw-action="add-repo"]').click();
@@ -39,7 +41,7 @@ test('project wizard creates a project, binds a repository, skips optional steps
   const repoCall = app.router.calls.find(c => c.method === 'POST' && c.path === '/api/repositories');
   assert.deepEqual(
     { branch: repoCall.body.defaultBranch, integrate: repoCall.body.integrateBranch, provider: repoCall.body.provider, project: repoCall.body.gongfengProjectId },
-    { branch: 'main', integrate: 'develop', provider: 'github', project: 'github:example/web-console' },
+    { branch: 'master', integrate: 'develop', provider: 'github', project: 'github:example/web-console' },
   );
 
   await app.evaluate(`projectWizardNext()`);

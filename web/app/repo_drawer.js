@@ -109,7 +109,90 @@ function repoBranchNamingPayload(form){
   const prefix=fields.workBranchPrefix.value;
   return {mode:'prefix',prefix:prefix==='custom'?fields.workBranchCustomPrefix.value.trim():prefix};
 }
+function drawerProjectRepos(project){
+  return (state.data.repositories||[]).filter(r=>r.projectId===project.id);
+}
+function repoDrawerManualMode(picker){
+  const host=$('#repoDrawerPicker');
+  host.hidden=true;
+  $('#repoDrawerManual').hidden=false;
+  $('#repoDrawerManual').scrollTop=0;
+  $('#repoDrawerChoose').hidden=!picker?.catalog?.length;
+  $('#repoDrawerSave').disabled=false;
+  $('#repoDrawerSave').textContent=lfT('保存仓库','Save repository');
+}
+function renderDrawerPresets(w){
+  const host=$('#repoDrawerPicker'),btn=$('#repoDrawerSave');
+  const project=state.data.projects.find(p=>p.id===w.projectId);
+  if(!project||w!==repoDrawerState.picker)return;
+  const makeDefault=canManageProjectSettings(project)&&projectNeedsDefaultRepository(project);
+  const count=w.repo.url.split('\n').filter(Boolean).length;
+  const scroll=host.scrollTop;
+  host.hidden=false;
+  $('#repoDrawerManual').hidden=true;
+  btn.disabled=!count||w.saving;
+  btn.textContent=w.saving?lfT('添加中…','Adding…'):lfT(`添加仓库（${count}）`,`Add repositories (${count})`);
+  const note=makeDefault?lfT('可多选，首个选中的工程将设为默认仓库。','Select one or more. The first selection becomes the default.'):lfT('可多选，已绑定的仓库无需重复添加。','Select one or more unlinked repositories.');
+  host.innerHTML=`<div class="pa-field-h">${note}</div>${projectPresetList(w,drawerProjectRepos(project),project,true,makeDefault)}
+    <button type="button" class="button ghost" data-manual ${w.saving?'disabled':''}>${lfT('手动填写仓库地址','Enter URL manually')}</button>`;
+  host.scrollTop=scroll;
+  const select=action=>{
+    if(w.saving)return;
+    selectProjectPreset(w,drawerProjectRepos(project),action);
+    renderDrawerPresets(w);
+  };
+  host.onchange=e=>{
+    const index=e.target.dataset.pwPreset;
+    if(index===undefined)return;
+    select(index);
+    host.querySelector(`[data-pw-preset="${index}"]`)?.focus({preventScroll:true});
+  };
+  host.onclick=e=>{
+    if(w.saving)return;
+    if(e.target.closest('[data-manual]')){repoDrawerManualMode(w);$('#repoDrawerForm').elements.repoUrl.focus();return}
+    const action=e.target.closest('[data-pw-action]')?.dataset.pwAction;
+    if(action)select(action);
+  };
+}
+async function loadDrawerPresets(projectId){
+  const w={projectId,repo:{url:''},catalog:[],saving:false};
+  repoDrawerState.picker=w;
+  const host=$('#repoDrawerPicker');
+  host.onclick=host.onchange=null;
+  host.textContent=lfT('正在加载工程清单…','Loading repositories…');
+  host.hidden=false;
+  host.scrollTop=0;
+  $('#repoDrawerManual').hidden=true;
+  $('#repoDrawerSave').disabled=true;
+  let catalog;
+  try{catalog=await api('/api/project-repository-catalog',{silent:true})}
+  catch(err){if(repoDrawerState.picker===w)toast(err.message,'err')}
+  if(repoDrawerState.picker!==w||!repoDrawerOpen())return;
+  if(!Array.isArray(catalog)||!catalog.length){repoDrawerManualMode(w);return}
+  w.catalog=catalog;
+  $('#repoDrawerChoose').onclick=()=>renderDrawerPresets(w);
+  renderDrawerPresets(w);
+}
+async function saveDrawerPresets(w){
+  const project=state.data.projects.find(p=>p.id===w?.projectId);
+  if(!project||!w.repo.url||project.id!==state.projectAdminDetailId)return;
+  const makeDefault=canManageProjectSettings(project)&&projectNeedsDefaultRepository(project);
+  let count=0,lastId='',error='';
+  try{
+    const payloads=projectRepoPayloads(w,project,drawerProjectRepos(project));
+    captureProjectAdminForm();
+    w.saving=repoDrawerState.saving=true;
+    renderDrawerPresets(w);
+    await linkProjectRepos(w,project,payloads,makeDefault,saved=>{count++;lastId=saved.id});
+  }catch(err){error=err.message||String(err)}
+  finally{w.saving=repoDrawerState.saving=false}
+  if(!error)closeRepoDrawer({restoreFocus:false});
+  if(count){renderAll();refreshProjectAdminRepos(lastId)}
+  if(error)renderDrawerPresets(w);
+  toast(error||lfT(`已添加 ${count} 个仓库`,`Added ${count} repositories`),error?'err':'ok');
+}
 function openRepoDrawer(repoId=''){
+  if(repoDrawerState.saving)return;
   const projectId=state.projectAdminDetailId;
   const project=(state.data.projects||[]).find(p=>p.id===projectId);
   if(!project||projectId==='new')return toast('保存项目后可用','warn');
@@ -152,9 +235,19 @@ function openRepoDrawer(repoId=''){
     f.elements.defaultBranch.value=repository.default_branch||'main';
     syncRepoDrawerDetect();
   });
-  setTimeout(()=>f.elements.repoUrl.focus(),120);
+  repoDrawerState.picker=null;
+  repoDrawerManualMode(null);
+  if(!repo)loadDrawerPresets(projectId);
+  const picker=repoDrawerState.picker;
+  setTimeout(()=>{
+    if(!repoDrawerOpen()||picker!==repoDrawerState.picker)return;
+    if($('#repoDrawerPicker').hidden)f.elements.repoUrl.focus();
+    else $('#repoDrawerPicker input:not(:disabled)')?.focus({preventScroll:true});
+  },120);
 }
 function closeRepoDrawer(opt){
+  if(repoDrawerState.picker?.saving)return;
+  repoDrawerState.picker=null;
   const drawer=$('#repoDrawer');if(!drawer||!drawer.classList.contains('open'))return;
   drawer.classList.remove('open');$('#repoDrawerScrim')?.classList.remove('open');
   drawer.setAttribute('aria-hidden','true');drawer.inert=true;
@@ -184,6 +277,7 @@ async function saveProjectDefaultRepository(project,repoId){
 async function saveRepoDrawer(e){
   e.preventDefault();
   if(repoDrawerState.saving)return;
+  if(!$('#repoDrawerPicker').hidden)return saveDrawerPresets(repoDrawerState.picker);
   const f=e.currentTarget,info=parseGongfengRepoURL(f.elements.repoUrl.value);
   if(!info){repoDrawerError(true);f.elements.repoUrl.focus();return}
   const projectId=repoDrawerState.projectId,project=(state.data.projects||[]).find(p=>p.id===projectId);

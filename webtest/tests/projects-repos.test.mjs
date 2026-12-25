@@ -478,3 +478,77 @@ test('switching the top-bar project moves an open project detail page to that pr
   await settle(2);
   assert.equal(app.evaluate(`state.projectAdminDetailId`), null, 'clearing the project returns to the list');
 });
+
+async function openCatalogDrawer(t,linked=false){
+  const app=await loadApp();
+  t.after(app.close);
+  app.router.get('/api/project-repository-catalog',['fund','member-python','ump'].map(name=>({
+    name,url:'http://scm.example.org/team/'+name+'.git',description:name+' service',defaultBranch:name==='member-python'?'main':'master'
+  })));
+  app.router.put('/api/projects',call=>call.body);
+  app.evaluate(`
+    state.projectAdminDetailId='project-1';
+    state.projectDraftFor='project-1';
+    state.projectDraft=projectDraftFrom(state.data.projects[0]);
+    state.projectDraftBase=clone(state.projectDraft);
+    state.data.projects[0].defaultRepositoryId=${linked}?'existing':'';
+    state.data.repositories=${linked}?[{projectId:'project-1',id:'existing',name:'fund',cloneUrl:'http://scm.example.org/team/fund'}]:[];
+    openRepoDrawer();
+  `);
+  await settle(6);
+  return app;
+}
+
+test('existing project selects multiple presets in click order and resets on reopen',async t=>{
+  const app=await openCatalogDrawer(t);
+  app.router.post('/api/repositories',call=>({...call.body,id:'id-'+call.body.name}));
+  const select=i=>app.document.querySelector('[data-pw-preset="'+i+'"]');
+  const save=app.document.querySelector('#repoDrawerSave');
+  assert.equal(app.document.querySelectorAll('#repoDrawerPicker input:checked').length,0);
+  assert.equal(save.disabled,true);
+  select(1).click();select(0).click();
+  assert.equal(save.disabled,false);
+  save.click();
+  await settle(12);
+  const posts=app.router.calls.filter(c=>c.method==='POST'&&c.path==='/api/repositories');
+  assert.deepEqual(posts.map(c=>[c.body.name,c.body.defaultBranch]),[['member-python','main'],['fund','master']]);
+  assert.equal(app.evaluate('state.data.projects[0].defaultRepositoryId'),'id-member-python');
+  assert.equal(app.evaluate('repoDrawerOpen()'),false);
+  app.evaluate('openRepoDrawer()');
+  await settle(6);
+  assert.equal(select(0).disabled,true);
+  assert.equal(select(1).checked,false);
+  assert.equal(select(2).disabled,false);
+  assert.equal(save.disabled,true);
+  app.document.querySelector('#repoDrawerPicker [data-manual]').click();
+  assert.equal(app.document.querySelector('#repoDrawerManual').hidden,false);
+  app.document.querySelector('#repoDrawerChoose').click();
+  assert.equal(save.disabled,true);
+});
+
+test('drawer skips linked presets and retries only outstanding repositories',async t=>{
+  const app=await openCatalogDrawer(t,true);
+  let fail=true;
+  const creates=[];
+  app.router.post('/api/repositories',call=>{
+    creates.push(call.body.name);
+    if(fail&&call.body.name==='ump')throw new Error('unavailable');
+    return {...call.body,id:'id-'+call.body.name};
+  });
+  const click=selector=>app.document.querySelector(selector).click();
+  assert.ok(app.document.querySelector('[data-pw-preset="0"]').disabled);
+  click('#repoDrawerPicker [data-pw-action="all"]');
+  assert.equal(app.document.querySelectorAll('#repoDrawerPicker input:checked').length,2);
+  click('#repoDrawerPicker [data-pw-action="clear"]');
+  assert.equal(app.document.querySelectorAll('#repoDrawerPicker input:checked').length,0);
+  click('#repoDrawerPicker [data-pw-action="all"]');
+  click('#repoDrawerSave');
+  await settle(10);
+  assert.equal(app.document.querySelectorAll('#repoDrawerPicker input:checked').length,1);
+  fail=false;
+  click('#repoDrawerSave');
+  await settle(10);
+  assert.deepEqual(creates,['member-python','ump','ump']);
+  assert.equal(app.evaluate('state.data.projects[0].defaultRepositoryId'),'existing');
+  assert.equal(app.router.calls.some(c=>c.method==='PUT'&&c.path==='/api/projects'),false);
+});

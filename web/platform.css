@@ -3032,3 +3032,13 @@ textarea.pw-input{height:auto;min-height:64px;padding:9px 12px;line-height:1.55;
 .pw-preset span { flex:1; min-width:0; overflow-wrap:anywhere; font-size:13px; }
 .pw-preset small { display:block; margin-top:3px; font-size:12px; opacity:.8; }
 .pw-preset code { flex:none; font-size:11px; }
+
+#repoDrawerForm [hidden]{display:none}
+#repoDrawerPicker{gap:14px}
+#repoDrawerPicker .pw-presets{grid-template-columns:1fr}
+#repoDrawerPicker .pw-preset{padding:10px 12px}
+#repoDrawerPicker .pw-preset:has(:disabled){cursor:default;opacity:.65}
+#repoDrawerPicker .pw-preset-actions button:first-of-type{margin-left:auto}
+#repoDrawerPicker .pw-preset-actions button{color:inherit;background:transparent;border-color:currentColor}
+#repoDrawerPicker .pw-preset-actions{gap:8px}
+#repoDrawerPicker .button{align-self:flex-start}

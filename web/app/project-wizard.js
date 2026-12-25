@@ -58,7 +58,8 @@ async function projectWizardEnter(step){
   if(step==='done')w.done.done=true;
   if(step==='repos'&&!w.catalog){
     await projectWizardRequest(async()=>{
-      w.catalog=await api('/api/project-repository-catalog');
+      const catalog=await api('/api/project-repository-catalog');
+      w.catalog=Array.isArray(catalog)?catalog:[];
     },pwText('加载工程清单失败：','Could not load repositories: '));
     return;
   }
@@ -112,35 +113,48 @@ async function projectWizardCreate(){
   await projectWizardEnter('repos');
   return true;
 }
-async function projectWizardAddRepo(){
-  const w=projectWizard,project=projectWizardProject();if(!w||w.saving||!project)return false;
+function samePresetUrl(a,b){
+  const key=url=>String(url||'').replace(/\/+$/,'').replace(/\.git$/,'');
+  return key(a)===key(b);
+}
+function projectRepoPayloads(w,project,existing){
   const {items,invalid,duplicate,first}=globalThis.LoopForgeRepoBatch(w.repo.url,url=>w.catalog?.length?globalThis.LoopForgeGitHTTPRepository(url)||parseGongfengRepoURL(url):parseGongfengRepoURL(url));
-  if(invalid)return projectWizardFail(pwText(`第 ${invalid} 行请输入有效的 Git HTTP(S) 链接或 Git SSH 地址。`,`Invalid Git URL on line ${invalid}.`),'repoUrl');
-  if(duplicate)return projectWizardFail(pwText(`第 ${duplicate} 行与第 ${first} 行仓库重复`,`Duplicate repository on lines ${first} and ${duplicate}`),'repoUrl');
-  if(!items.length)return projectWizardFail('请先粘贴 Git 仓库地址','repoUrl');
-  const existing=projectWizardRepos();
+  if(invalid)throw new Error(pwText(`第 ${invalid} 行请输入有效的 Git HTTP(S) 链接或 Git SSH 地址。`,`Invalid Git URL on line ${invalid}.`));
+  if(duplicate)throw new Error(pwText(`第 ${duplicate} 行与第 ${first} 行仓库重复`,`Duplicate repository on lines ${first} and ${duplicate}`));
+  if(!items.length)throw new Error('请先粘贴 Git 仓库地址');
   const payloads=[];
   for(const {info,url} of items){
     const transportOnly=['ssh','http','https'].includes(info.provider);
-    if(existing.some(r=>r.cloneUrl===info.cloneUrl||(!transportOnly&&r.gongfengProjectId===info.project)))return projectWizardFail(pwText(`仓库 ${repoDisplayPath(info,info.project)} 已经绑定到这个项目`,`Repository ${info.name} is already linked to this project`),'repoUrl');
+    if(existing.some(r=>samePresetUrl(r.cloneUrl,info.cloneUrl)||(!transportOnly&&r.gongfengProjectId===info.project)))throw new Error(pwText(`仓库 ${repoDisplayPath(info,info.project)} 已经绑定到这个项目`,`Repository ${info.name} is already linked to this project`));
     payloads.push({projectId:project.id,provider:info.provider||'gongfeng',name:info.name,gongfengProjectId:transportOnly?'':info.project,webUrl:info.webUrl,cloneUrl:info.cloneUrl,defaultBranch:w.catalog?.find(r=>r.url===url)?.defaultBranch||'master',integrateBranch:String(w.repo.integrate||'').trim(),localPath:'',repoUrl:url});
   }
-  const makeDefault=projectNeedsDefaultRepository(project);
+  return payloads;
+}
+async function linkProjectRepos(w,project,payloads,makeDefault,onSaved){
+  let count=0;
+  for(const payload of payloads){
+    let saved;
+    try{saved=await api('/api/repositories',{method:'POST',body:JSON.stringify(payload)})}
+    catch(err){throw new Error(pwText(`已添加 ${count} 个，${payload.name} 添加失败。已保留未添加的地址。`,`Added ${count}. Failed at ${payload.name}. Remaining URLs kept. `)+err.message)}
+    const list=state.data.repositories||(state.data.repositories=[]);
+    list.push(saved);
+    count++;
+    onSaved(saved);
+    w.repo.url=payloads.slice(count).map(item=>item.repoUrl).join('\n');
+    if(makeDefault&&count===1){
+      try{await saveProjectDefaultRepository(project,saved.id)}
+      catch(err){throw new Error('仓库已保存，设为默认失败：'+err.message)}
+    }
+  }
+}
+async function projectWizardAddRepo(){
+  const w=projectWizard,project=projectWizardProject();if(!w||w.saving||!project)return false;
+  let payloads;
+  try{payloads=projectRepoPayloads(w,project,projectWizardRepos())}
+  catch(err){return projectWizardFail(err.message,'repoUrl')}
   let count=0;
   const ok=await projectWizardRequest(async()=>{
-    for(const payload of payloads){
-      let saved;
-      try{saved=await api('/api/repositories',{method:'POST',body:JSON.stringify(payload)})}
-      catch(err){throw new Error(pwText(`已添加 ${count} 个，${payload.name} 添加失败。已保留未添加的地址。`,`Added ${count}. Failed at ${payload.name}. Remaining URLs kept. `)+err.message)}
-      const list=state.data.repositories||(state.data.repositories=[]);
-      list.push(saved);
-      count++;
-      w.repo.url=items.slice(count).map(item=>item.url).join('\n');
-      if(makeDefault&&count===1){
-        try{await saveProjectDefaultRepository(project,saved.id)}
-        catch(err){throw new Error('仓库已保存，设为默认失败：'+err.message)}
-      }
-    }
+    await linkProjectRepos(w,project,payloads,projectNeedsDefaultRepository(project),()=>count++);
     return true;
   });
   if(projectWizard!==w)return false;
@@ -301,29 +315,32 @@ function projectWizardRepoHint(url){
   if(info?.provider==='ssh')return pwText(`识别为 Git SSH · <b>${escapeHTML(info.name)}</b>。请平台管理员在「平台管理 → Git 主机信任」登记主机公钥，并在个人配置中添加 Git SSH 密钥。`,`Detected Git SSH · <b>${escapeHTML(info.name)}</b>. Register the host key under Platform Admin → Git Host Trust and add a Git SSH key in Personal Settings.`);
   return info?pwText(`识别为 <b>${escapeHTML(info.name)}</b> · ${escapeHTML(repoDisplayPath(info,info.project))}`,`Detected <b>${escapeHTML(info.name)}</b> · ${escapeHTML(repoDisplayPath(info,info.project))}`):'请输入 Git HTTP(S) 链接或 Git SSH 地址';
 }
-function projectPresetList(w,repos,project){
+function projectPresetList(w,repos,project,drawer=false,makeDefault=!project.defaultRepositoryId){
   const selected=w.repo.url.split('\n').filter(Boolean);
   const rows=w.catalog.map((r,i)=>{
-    const linked=repos.some(repo=>repo.cloneUrl===r.url);
-    const isDefault=!project.defaultRepositoryId&&selected[0]===r.url;
-    return `<label class="pw-preset"><input type="checkbox" data-pw-preset="${i}" ${linked||selected.includes(r.url)?'checked':''} ${linked||w.saving?'disabled':''}><span><b>${escapeHTML(r.name)}</b><small>${escapeHTML(r.description)}</small></span><code>${isDefault?pwText('默认 · ','Default · '):''}${escapeHTML(r.defaultBranch)}</code></label>`;
+    const linked=repos.some(repo=>samePresetUrl(repo.cloneUrl,r.url));
+    const isDefault=makeDefault&&selected[0]===r.url;
+    return `<label class="pw-preset"><input type="checkbox" data-pw-preset="${i}" ${(!drawer&&linked)||selected.includes(r.url)?'checked':''} ${linked||w.saving?'disabled':''}><span><b>${escapeHTML(r.name)}</b><small>${escapeHTML(r.description)}</small></span><code>${drawer&&linked?pwText('已绑定 · ','Linked · '):isDefault?pwText('默认 · ','Default · '):''}${escapeHTML(r.defaultBranch)}</code></label>`;
   }).join('');
   return `<div class="pw-preset-actions">${pwText(`已选 ${selected.length} / ${w.catalog.length}`,`Selected ${selected.length} / ${w.catalog.length}`)}<button type="button" class="pw-btn pw-btn-outline pw-btn-sm" data-pw-action="all">${pwText('全选','Select all')}</button><button type="button" class="pw-btn pw-btn-outline pw-btn-sm" data-pw-action="clear">${pwText('清空','Clear')}</button></div><div class="pw-presets">${rows}</div>`;
 }
 function projectWizardSelectPreset(action){
   const w=projectWizard;
   if(!w?.catalog||w.saving)return;
+  selectProjectPreset(w,projectWizardRepos(),action);
+  renderProjectWizard();
+}
+function selectProjectPreset(w,repos,action){
   const selected=new Set(w.repo.url.split('\n').filter(Boolean));
   if(action==='clear')selected.clear();
   else if(action==='all'){
-    const linked=new Set(projectWizardRepos().map(r=>r.cloneUrl));
-    for(const r of w.catalog)if(!linked.has(r.url))selected.add(r.url);
+    for(const r of w.catalog)if(!repos.some(repo=>samePresetUrl(repo.cloneUrl,r.url)))selected.add(r.url);
   }else{
     const url=w.catalog[Number(action)].url;
+    if(repos.some(repo=>samePresetUrl(repo.cloneUrl,url)))return;
     if(selected.has(url))selected.delete(url);else selected.add(url);
   }
   w.repo.url=[...selected].join('\n');
-  renderProjectWizard();
 }
 function projectWizardReposHTML(w){
   const project=projectWizardProject()||{},repos=projectWizardRepos();
