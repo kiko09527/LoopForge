@@ -10,8 +10,8 @@ INSERT IGNORE INTO agents (id,name,payload,updated_at) SELECT 'ipaas-release-eng
 'id','ipaas-release-engineer','name','部署工程师','projectId',@release_owner,'shared',true,'version',1,
 'description','规划测试环境部署并分析流水线报告，实际发布由自动化部署节点执行',
 'prompt','使用 ipaas-deploy 技能检查需求变更和部署结果。不得自行发布或读取密码。汇总成功、失败、跳过和日志链接。失败时给出定位建议，禁止自动重复发布。',
-'skills',JSON_ARRAY('ipaas-deploy'),'rules',JSON_ARRAY(),'mcpServers',JSON_ARRAY()),UTC_TIMESTAMP() FROM projects WHERE id=@release_owner;
+'skills',JSON_ARRAY('ipaas-deploy'),'rules',JSON_ARRAY(),'mcpServers',JSON_ARRAY()),UTC_TIMESTAMP() FROM projects WHERE BINARY id=BINARY @release_owner;
 UPDATE agents SET payload=JSON_SET(payload,'$.projectId',@release_owner),updated_at=UTC_TIMESTAMP()
 WHERE id='ipaas-release-engineer' AND JSON_EXTRACT(payload,'$.projectId') IS NULL
-AND EXISTS (SELECT 1 FROM projects WHERE id=@release_owner);
+AND EXISTS (SELECT 1 FROM projects WHERE BINARY id=BINARY @release_owner);
 COMMIT;
