@@ -20,14 +20,15 @@ const deployScript = "loopforge:ipaas-deploy:v1"
 
 type deployTarget struct{ URL, Branch, SHA string }
 type deployRequest struct {
-	Project, Issue, Run, Node string
-	Actor                     int64
-	Attempt                   int
-	Targets                   []deployTarget
+	Project, Issue, Run, Node       string
+	IntervalSeconds, TimeoutMinutes int
+	Actor                           int64
+	Attempt                         int
+	Targets                         []deployTarget
 }
 
-func deployBatch(ctx context.Context, socket string, req deployRequest, notify func(string)) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 26*time.Minute)
+func deployBatch(ctx context.Context, socket string, req deployRequest, results *json.RawMessage, notify func(string)) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(req.TimeoutMinutes+14)*time.Minute)
 	defer cancel()
 	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", socket)
 	if err != nil {
@@ -42,6 +43,7 @@ func deployBatch(ctx context.Context, socket string, req deployRequest, notify f
 	decoder := json.NewDecoder(conn)
 	for {
 		var msg struct {
+			Results          json.RawMessage
 			Progress, Report string
 			Success          bool
 		}
@@ -55,6 +57,7 @@ func deployBatch(ctx context.Context, socket string, req deployRequest, notify f
 		if msg.Report == "" {
 			return "", errors.New("缺少部署结果")
 		}
+		*results = msg.Results
 		if !msg.Success {
 			return msg.Report, errors.New("部署未全部成功，测试暂停。请查看部署报告后重跑此节点")
 		}
@@ -62,7 +65,19 @@ func deployBatch(ctx context.Context, socket string, req deployRequest, notify f
 	}
 }
 
-func (e *Engine) deployIssue(ctx context.Context, r domain.Run, wf domain.WorkflowDefinition, node domain.WorkflowNode, root string, attempt int, notify func(string)) (string, error) {
+func (e *Engine) deployIssue(ctx context.Context, r domain.Run, wf domain.WorkflowDefinition, node domain.WorkflowNode, root string, attempt int, outputs *reportedOutputs, notify func(string)) (report string, err error) {
+	cfg, contracts, err := deploymentConfig(node)
+	if err != nil {
+		return "", err
+	}
+	var plan []plannedService
+	var results json.RawMessage
+	defer func() {
+		if err != nil && !strings.Contains(report, err.Error()) {
+			report += "\n" + err.Error()
+		}
+		recordDeployment(outputs, contracts, cfg, plan, results, report, err)
+	}()
 	socket := os.Getenv("LOOPFORGE_DEPLOY_SOCKET")
 	ec := r.ExecutionContext
 	if node.Type != "script" || node.ExecutionRunnerID != "" || node.OnFailure == "reject" || socket == "" || ec.IsEvolutionReplay() || ec.SharedScheduleID != "" || ec.IssueID == "" || e.defaultExecutionRunner(r) != "" || node.RunOnWorkspaceRebuild || node.ExecutionScope == "repositories" {
@@ -97,7 +112,7 @@ func (e *Engine) deployIssue(ctx context.Context, r domain.Run, wf domain.Workfl
 	if !ok || issue.ProjectID != project.ID || issue.DeliveryLocked() || issue.Completed() || issue.Status == "cancelled" {
 		return "", errors.New("需求不可部署")
 	}
-	req := deployRequest{Project: project.ID, Issue: issue.ID, Actor: ec.ResponsibleUserID, Run: r.ID, Node: node.ID, Attempt: attempt}
+	req := deployRequest{IntervalSeconds: cfg.IntervalSeconds, TimeoutMinutes: cfg.TimeoutMinutes, Project: project.ID, Issue: issue.ID, Actor: ec.ResponsibleUserID, Run: r.ID, Node: node.ID, Attempt: attempt}
 	allowed := map[string]bool{}
 	for _, id := range issue.EffectiveRepositoryIDs() {
 		allowed[id] = true
@@ -111,6 +126,19 @@ func (e *Engine) deployIssue(ctx context.Context, r domain.Run, wf domain.Workfl
 	for _, c := range catalog {
 		names[c.URL] = c.Name
 	}
+	if cfg.Services != "" {
+		available := map[string]bool{}
+		for _, rc := range r.RepositoryContexts() {
+			if !rc.ReadOnly && !rc.AlignOnly {
+				available[names[rc.CloneURL]] = true
+			}
+		}
+		for _, service := range strings.Split(cfg.Services, ",") {
+			if !available[strings.TrimSpace(service)] {
+				return "", fmt.Errorf("部署范围中 %s 不属于本需求可写工程", service)
+			}
+		}
+	}
 	ctx = gitwork.WithWorkspaceCheckoutRoot(ctx, root)
 	var changed []domain.RepositoryContext
 	var skipped []string
@@ -122,6 +150,10 @@ func (e *Engine) deployIssue(ctx context.Context, r domain.Run, wf domain.Workfl
 		repo, ok := e.repo.Repository(rc.RepositoryID)
 		if !ok || repo.ProjectID != project.ID || repo.CloneURL != rc.CloneURL || names[rc.CloneURL] == "" || !allowed[rc.RepositoryID] || !existingDevelopmentBranch(rc) || rc.WorkBranch == repo.DefaultBranch || rc.WorkBranch == repo.IntegrateBranch || rc.WorkspaceDir != "" && !filepath.IsLocal(rc.WorkspaceDir) {
 			return "", fmt.Errorf("%s 未通过需求、仓库或开发分支校验", rc.Name)
+		}
+		if !serviceIncluded(cfg.Services, names[rc.CloneURL]) {
+			skipped = append(skipped, names[rc.CloneURL]+"（范围外）")
+			continue
 		}
 		dir := repositoryWorkspacePath(root, rc)
 		dirty, err := gitwork.DeploymentChanges(ctx, dir)
@@ -137,7 +169,8 @@ func (e *Engine) deployIssue(ctx context.Context, r domain.Run, wf domain.Workfl
 	if len(r.RepositoryContexts()) == 0 {
 		return "", errors.New("缺少需求仓库")
 	}
-	report := fmt.Sprintf("## 测试环境部署 · %s\n项目 %s · 负责人 #%d · 运行 %s · 第 %d 次\n", issue.ID, project.ID, req.Actor, r.ID, attempt)
+	report = fmt.Sprintf("## 测试环境部署 · %s\n项目 %s · 负责人 #%d · 运行 %s · 第 %d 次\n", issue.ID, project.ID, req.Actor, r.ID, attempt)
+	report += fmt.Sprintf("每 %d 秒查询，%d 分钟超时。\n", cfg.IntervalSeconds, cfg.TimeoutMinutes)
 	if len(skipped) > 0 {
 		report += "\n跳过 " + strings.Join(skipped, "、") + "\n"
 	}
@@ -150,21 +183,27 @@ func (e *Engine) deployIssue(ctx context.Context, r domain.Run, wf domain.Workfl
 		if err != nil {
 			return report, fmt.Errorf("%s: %w", rc.Name, err)
 		}
+		plan = append(plan, plannedService{names[rc.CloneURL], rc.WorkBranch, sha})
 		req.Targets = append(req.Targets, deployTarget{rc.CloneURL, rc.WorkBranch, sha})
 		notify(fmt.Sprintf("%s · %s · 已推送 %s", names[rc.CloneURL], rc.WorkBranch, sha))
 	}
 	if len(req.Targets) > 0 {
-		result, deployErr := deployBatch(ctx, socket, req, notify)
+		result, deployErr := deployBatch(ctx, socket, req, &results, notify)
 		report += "\n" + result
 		err = deployErr
 		if err != nil {
 			report += "\n\n" + err.Error()
+			if cfg.AnalyzeFailure {
+				report += "\n\n### 排查建议\n" + e.deploymentAdvice(ctx, ec, cfg, results)
+			}
 		}
 	} else {
 		report += "\n没有待部署变更。"
 	}
-	if saveErr := e.repo.PutComment(domain.IssueComment{ID: fmt.Sprintf("deploy-%d", time.Now().UnixNano()), IssueID: issue.ID, AuthorType: "agent", AuthorID: "ipaas-release-engineer", Body: report}); saveErr != nil {
-		notify("需求评论写入失败，请在运行记录查看部署报告")
+	if !cfg.ReportOnly {
+		if saveErr := e.repo.PutComment(domain.IssueComment{ID: fmt.Sprintf("deploy-%d", time.Now().UnixNano()), IssueID: issue.ID, AuthorType: "agent", AuthorID: "ipaas-release-engineer", Body: report}); saveErr != nil {
+			notify("需求评论写入失败，请在运行记录查看部署报告")
+		}
 	}
 	return report, err
 }

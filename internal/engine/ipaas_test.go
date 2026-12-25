@@ -63,7 +63,7 @@ func TestDeploymentBatch(t *testing.T) {
 			enc.Encode(map[string]any{"Success": success, "Report": "report"})
 		}()
 		var progress string
-		out, err := deployBatch(context.Background(), socket, deployRequest{Actor: 1}, func(s string) { progress = s })
+		out, err := deployBatch(context.Background(), socket, deployRequest{Actor: 1}, new(json.RawMessage), func(s string) { progress = s })
 		if out != "report" || progress != "started" || (err == nil) != success {
 			t.Fatal(out, progress, err)
 		}
@@ -146,13 +146,68 @@ func TestDeploymentIssueEndToEnd(t *testing.T) {
 	r := domain.Run{ID: "run", ExecutionContext: domain.TelemetryContext{ProjectID: "example", IssueID: "issue", ResponsibleUserID: 801}, Nodes: map[string]*domain.NodeRun{"check": {Status: "succeeded"}}, Repository: domain.RepositoryContext{RepositoryID: "demo", WorkspaceDir: "demo", CloneURL: remote, Name: "demo", WorkBranch: "feature/example", BaseBranch: "master"}}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := e.deployIssue(ctx, r, wf, n, root, 1, func(string) {})
+	n.Deployment = &domain.DeploymentSettings{IntervalSeconds: 23, TimeoutMinutes: 1}
+	outputs := newReportedOutputs(nil)
+	out, err := e.deployIssue(ctx, r, wf, n, root, 1, outputs, func(string) {})
 	check(err)
 	if !strings.Contains(out, "pipeline ok") || len(st.Comments("issue")) != 1 {
 		t.Fatal(out)
 	}
 	request := <-requests
-	if len(request.Targets) != 1 || request.Targets[0].SHA != testGit(t, remote, "rev-parse", "feature/example") {
+	for _, path := range []string{"deploy/plan.json", "deploy/result.json", "deploy/report.md"} {
+		data, err := outputs.readFile(path)
+		check(err)
+		if len(data) == 0 || strings.HasSuffix(path, "json") && !json.Valid(data) {
+			t.Fatal(path)
+		}
+	}
+	if request.IntervalSeconds != 23 || request.TimeoutMinutes != 1 || len(request.Targets) != 1 || request.Targets[0].SHA != testGit(t, remote, "rev-parse", "feature/example") {
 		t.Fatal(request)
+	}
+}
+
+func TestDeploymentSettings(t *testing.T) {
+	n := domain.WorkflowNode{ID: "release", Type: "script", Script: deployScript}
+	c, a, err := deploymentConfig(n)
+	if err != nil || c.IntervalSeconds != 20 || c.TimeoutMinutes != 12 {
+		t.Fatal(c, err)
+	}
+	n.Deployment = &c
+	n.ArtifactOutputs = a
+	c.IntervalSeconds = 23
+	c.TimeoutMinutes = 1
+	c.Services = "fund, ump"
+	c.Prompt = "检查超时"
+	a[2].Path = "deploy/test/summary.md"
+	raw, err := json.Marshal(domain.WorkflowDefinition{Nodes: []domain.WorkflowNode{n}})
+	var wf domain.WorkflowDefinition
+	if err != nil || json.Unmarshal(raw, &wf) != nil || *wf.Nodes[0].Deployment != c {
+		t.Fatal(string(raw))
+	}
+	if err := validateNode("wf", wf.Nodes[0]); err != nil {
+		t.Fatal(err)
+	}
+	if !serviceIncluded(c.Services, "ump") || serviceIncluded(c.Services, "u") {
+		t.Fatal(c.Services)
+	}
+	out := newReportedOutputs(nil)
+	recordDeployment(out, a, c, nil, nil, "timeout", context.DeadlineExceeded)
+	for _, name := range []string{"deploy/test/summary.md", "deploy/error.md"} {
+		if data, err := out.readFile(name); err != nil || string(data) != "timeout" {
+			t.Fatal(name, err)
+		}
+	}
+	for _, v := range [][2]int{{0, 1}, {61, 1}, {20, 61}, {300, 0}, {301, 60}} {
+		c.IntervalSeconds, c.TimeoutMinutes = v[0], v[1]
+		if validateNode("wf", n) == nil {
+			t.Fatal(v)
+		}
+	}
+	c.IntervalSeconds, c.TimeoutMinutes = 20, 12
+	for _, path := range []string{"../x.md", "deploy/../x.md", "deploy/error.md", "deploy/result.json"} {
+		a[2].Path = path
+		if validateNode("wf", n) == nil {
+			t.Fatal(path)
+		}
 	}
 }

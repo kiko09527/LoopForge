@@ -41,10 +41,37 @@ class Deployment(unittest.TestCase):
                         Targets=[dict(URL=t["url"], Branch="feature/A", SHA="a"*40) for t in self.catalog])
 
     def batch(self):
-        return bridge.batch(self.req, self.catalog, self.client, self.journal, lambda msg: None)
+        execute = bridge.execute
+        def fast(*args, **kwargs):
+            now = [0]
+            return execute(*args, **kwargs, clock=lambda: now[0],
+                           sleep=lambda seconds: now.__setitem__(0, now[0]+seconds))
+        with patch.object(bridge, "execute", fast):
+            return bridge.batch(self.req, self.catalog, self.client, self.journal, lambda msg: None)
 
-    @patch.object(bridge, "INTERVAL", 1)
-    @patch.object(bridge, "LIMIT", 1)
+    def test_custom_deadline(self):
+        self.req.update(IntervalSeconds=23, TimeoutMinutes=1)
+        result = self.batch()
+        self.assertEqual([r["elapsedSeconds"] for r in result["Results"]], [23, 60])
+        self.assertIn("1 分钟未成功", result["Report"])
+
+    def test_success_on_last_poll(self):
+        self.req.update(IntervalSeconds=23, TimeoutMinutes=1)
+        self.req["Targets"] = self.req["Targets"][:1]
+        self.client.barrier = None
+        with patch.object(self.client, "detail", side_effect=[3, 3, 4]) as detail:
+            result = self.batch()
+        self.assertTrue(result["Success"])
+        self.assertEqual(result["Results"][0]["elapsedSeconds"], 60)
+        self.assertEqual(detail.call_count, 3)
+
+    def test_invalid_settings(self):
+        for interval, minutes in [(0, 1), (61, 1), (20, 0), (5, 61), (301, 60), (10, True), (5.5, 3)]:
+            self.req.update(IntervalSeconds=interval, TimeoutMinutes=minutes)
+            with self.assertRaises(ValueError):
+                self.batch()
+        self.assertEqual(self.client.posts, [])
+
     def test_retry(self):
         res = self.batch()
         self.assertFalse(res["Success"])
@@ -74,8 +101,6 @@ class Deployment(unittest.TestCase):
             self.batch()
         self.assertEqual(self.client.posts, [])
 
-    @patch.object(bridge, "LIMIT", 1)
-    @patch.object(bridge, "INTERVAL", 1)
     def test_lookup_error_resumes_original(self):
         with patch.object(self.client, "detail", side_effect=OSError):
             self.assertFalse(self.batch()["Success"])

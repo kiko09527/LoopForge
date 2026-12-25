@@ -219,6 +219,11 @@ func validateWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
 // onFailure/executionScope/retryStrategy enums and its artifact contracts.
 // workflowID guards sop nodes against referencing their own workflow.
 func validateNode(workflowID string, n domain.WorkflowNode) error {
+	if strings.TrimSpace(n.Script) == deployScript || n.Deployment != nil {
+		if _, _, err := deploymentConfig(n); err != nil {
+			return err
+		}
+	}
 	switch n.Type {
 	case "agent", "approval":
 	case "sop":

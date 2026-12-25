@@ -20,4 +20,4 @@ RestrictSUIDSGID=true
 CapabilityBoundingSet=
 InaccessiblePaths=-/etc/loopforge -/var/lib/loopforge -/run/docker.sock
 PrivateDevices=true
-RuntimeMaxSec=26min
+RuntimeMaxSec=76min

@@ -338,6 +338,74 @@ function sopDeclaredArtifacts(wf){
 }
 const IPAAS_SCRIPT='loopforge:ipaas-deploy:v1';
 function isDeploymentNode(n){return n.type==='script'&&n.script?.trim()===IPAAS_SCRIPT}
+function deploymentDefaults(){
+  return {intervalSeconds:20,timeoutMinutes:12,services:'',reportOnly:false,analyzeFailure:false,
+    agentId:'ipaas-release-engineer',skillId:'ipaas-deploy',
+    prompt:'逐个工程归纳发布结果，列出失败或未确认的流水线编号、最后状态与耗时。区分超时和查询异常，说明还需要哪些日志。不要自动重发。'};
+}
+function deploymentContracts(){
+  return ['plan','result','report','error'].map((key,i)=>({
+    name:'deploy-'+key,path:'deploy/'+key+(i<2?'.json':'.md'),mediaType:i<2?'application/json':'text/markdown',required:i!==3
+  }));
+}
+function deploymentWarning(n){
+  const {intervalSeconds:s,timeoutMinutes:m,services}=n.deployment||deploymentDefaults();
+  if(!Number.isInteger(s)||s<5||s>300)return '轮询间隔请填写 5 到 300 的整数（秒）';
+  if(!Number.isInteger(m)||m<1||m>60)return '超时时间请填写 1 到 60 的整数（分钟）';
+  if(s>m*60)return '轮询间隔不能超过超时时间';
+  if(services&&services.split(',').some(x=>!/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(x.trim())))return '请用英文逗号分隔工程名';
+  const paths=(n.artifactOutputs||[]).map(a=>a.path);
+  if(paths.length&&(new Set(paths).size!==4||paths.some((p,i)=>p.length>200||!/^deploy\/([a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(json|md)$/.test(p)||!p.endsWith(i<2?'.json':'.md'))))return '请使用 deploy/ 下不重复的产物路径，保留原扩展名';
+  return '';
+}
+function deploymentPane(n){
+  const c={...deploymentDefaults(),...n.deployment};
+  const contracts=n.artifactOutputs?.length?n.artifactOutputs:deploymentContracts();
+  const field=(title,body)=>`<div class="fd-field"><label>${title}</label>${body}</div>`;
+  const number=(key,min,max)=>`<input class="input" type="number" step="1" min="${min}" max="${max}" data-deploy="${key}" value="${escapeHTML(String(c[key]))}">`;
+  const select=(key,items)=>`<select class="select" data-deploy="${key}">${items.map(([v,label])=>`<option value="${escapeHTML(String(v))}" ${v===c[key]?'selected':''}>${escapeHTML(label)}</option>`).join('')}</select>`;
+  const asset=(key,items)=>{
+    const opts=items.map(x=>[x.id,x.name]);
+    if(!opts.some(([id])=>id===c[key]))opts.unshift([c[key],c[key]]);
+    return select(key,opts);
+  };
+  const skills=(state.data.skills||[]).filter(x=>x.shared||x.projectId===state.workflow.projectId);
+  return `<p class="prop-hint">测试环境 · 同名服务并行发布。请先汇合开发、评审和构建节点。自动推送需求开发分支，只发布有变更的可写工程。</p>
+    <div class="fd-row2">${field('轮询间隔（秒）',number('intervalSeconds',5,300))}${field('超时时间（分钟）',number('timeoutMinutes',1,60))}</div>
+    <p class="prop-hint">间隔 5–300 秒，超时 1–60 分钟。每条流水线单独计时，截止时再查一次。状态 4 为成功，超时停止下游测试，不取消远端任务。</p>
+    <p role="alert" id="deployWarning">${escapeHTML(deploymentWarning(n))}</p>
+    ${field('工程范围（留空包含全部变更工程）',`<input class="input" data-deploy="services" placeholder="例如 fund,ump" value="${escapeHTML(c.services)}">`)}
+    ${field('报告位置',select('reportOnly',[[false,'运行记录和需求评论'],[true,'仅运行记录']]))}
+    ${field('失败处理',select('analyzeFailure',[[false,'停止并报告'],[true,'停止并由共享模型分析原因']]))}
+    ${flowFold('deployAI','失败分析设置',c.analyzeFailure?'已开启':'未开启',
+      field('角色',asset('agentId',workflowAgents()))+field('Skill',asset('skillId',skills))+
+      field('补充提示词',`<textarea class="input" rows="5" maxlength="3000" data-deploy="prompt">${escapeHTML(c.prompt)}</textarea>`)+
+      '<p class="prop-hint">启用后，角色、技能说明、提示词及流水线状态会发给共享模型。模型无发布权限，不改变结果。</p>')}
+    ${flowFold('deployFiles','产物路径','4 项',contracts.map((a,i)=>field(['发布计划','结构化结果','部署报告','失败报告'][i],`<input class="input" data-deploy-path="${i}" value="${escapeHTML(a.path)}">`)).join(''))}
+    <p class="prop-hint">服务器脚本由管理员在部署服务的 IPAAS_CLIENT 中指定。重跑跳过相同版本的成功记录，查询异常时续查原流水线。</p>
+    <button type="button" class="fd-btn ghost sm" id="deployReset">恢复部署默认值</button>`;
+}
+function bindDeployment(host,n){
+  host.querySelectorAll('[data-deploy],[data-deploy-path]').forEach(el=>{
+    el.oninput=()=>{
+      if(flowReadOnly())return;
+      const key=el.dataset.deploy;
+      flowHistory.record({merge:n.id+':deploy:'+(key||el.dataset.deployPath)});
+      n.deployment={...deploymentDefaults(),...n.deployment};
+      if(!n.artifactOutputs?.length)n.artifactOutputs=deploymentContracts();
+      if(!key)n.artifactOutputs[Number(el.dataset.deployPath)].path=el.value;
+      else n.deployment[key]=el.type==='number'?Number(el.value):typeof deploymentDefaults()[key]==='boolean'?el.value==='true':el.value;
+      host.querySelector('#deployWarning').textContent=deploymentWarning(n);
+      dirty();renderCanvas();
+      if(key==='analyzeFailure')renderProperties();
+    };
+  });
+  host.querySelector('#deployReset').onclick=()=>{
+    if(flowReadOnly())return;
+    flowHistory.record();n.deployment=deploymentDefaults();n.artifactOutputs=deploymentContracts();
+    dirty();renderCanvas();renderProperties();
+  };
+}
 function addNode(type,opts={}){
   if(!state.workflow)return toast('流程尚未加载');
   if(flowReadOnly())return toast(flowReadOnlyReason());
@@ -360,7 +428,7 @@ function addNode(type,opts={}){
   const agentId=type==='agent'?(opts.agentId||workflowAgents()[0]?.id||''):'';
   const agent=agentId?workflowAgent(agentId):null;
   const node={id:uid(type),name:firstSOP?.name||(opts.agentId&&agent?.name)||labels[type]||'新节点',type,agentId,sopWorkflowId:firstSOP?.id||'',scriptLanguage:type==='script'?'shell':'',script:type==='script'?"printf 'passed\\n'":'',executionScope:'run',artifactOutputs:firstSOP?sopDeclaredArtifacts(firstSOP):[],rejectTo:'',onFailure:'fail',retryStrategy:'targeted_fix',carryOver:['failed_checks','last_error','upstream_artifacts'],maxAttempts:1,maxReworks:3,position:at};
-  if(deployment)Object.assign(node,{name:'自动化部署',script:IPAAS_SCRIPT});
+  if(deployment)Object.assign(node,{name:'自动化部署',script:IPAAS_SCRIPT,deployment:deploymentDefaults(),artifactOutputs:deploymentContracts()});
   state.workflow.nodes.push(node);
   dirty();openNodeDrawer(node.id);
 }
@@ -525,7 +593,7 @@ function nodeMeta(n){
     }
     return {kind:'agent',subtitle,tags};
   }
-  if(isDeploymentNode(n))return {kind:'script',subtitle:'iPaaS · 测试环境',tags:[{text:'并行部署'},{text:'12 分钟'}]};
+  if(isDeploymentNode(n))return {kind:'script',subtitle:'iPaaS · 测试环境',tags:[{text:(n.deployment?.intervalSeconds??20)+' 秒轮询'},{text:(n.deployment?.timeoutMinutes??12)+' 分钟超时'}]};
   if(n.type==='script'){
     const line=(n.script||'').trim().split('\n')[0];
     return {kind:'script',subtitle:n.scriptLanguage==='python'?'Python 脚本':'Shell 脚本',tags:[line?{text:line,mono:true}:{text:'未配置脚本',warn:true}]};
@@ -1506,7 +1574,7 @@ function renderProperties(){
     const scriptCountText=scriptLines?`已编写 ${scriptLines} 行 (${n.scriptLanguage==='python'?'Python':'Shell'})`:'未配置 (点击编写)';
     const scriptPreview=scriptLines?`<div class="script-snippet-preview" id="previewScriptNodeEditor" title="点击在代码编辑器中修改"><code>${escapeHTML(n.script.slice(0, 120))}${n.script.length>120?'…':''}</code></div>`:'';
     const deployment=isDeploymentNode(n);
-    const scriptPane=deployment?`<div class="fd-field"><label>测试环境 · 批量发布</label><p class="prop-hint">把所有开发、评审和构建检查接到本节点之前，测试接在之后。仅用于服务器本地执行的需求 LOOP。</p><p class="prop-hint">自动提交并推送变更到需求开发分支。按工程同名匹配 iPaaS 服务，全批预检通过后并行发布。跳过只读和未变更工程。</p><p class="prop-hint">每 20 秒查询一次，12 分钟未成功则阻止下游测试。结果写入需求评论。重跑时跳过已成功的相同版本，查询异常时续查原流水线。</p></div>`:n.type==='script'?`<div class="fd-row2"><div class="fd-field"><label>脚本语言</label><select class="select" data-p="scriptLanguage"><option value="shell" ${n.scriptLanguage!=='python'?'selected':''}>Shell</option><option value="python" ${n.scriptLanguage==='python'?'selected':''}>Python</option></select></div><div class="fd-field"><label>执行范围</label><select class="select" data-p="executionScope"><option value="run" ${n.executionScope!=='repositories'?'selected':''}>Run 工作区</option><option value="repositories" ${n.executionScope==='repositories'?'selected':''}>每个代码仓库</option></select></div></div><div class="fd-field"><label>脚本内容</label><button type="button" class="script-editor-launch-btn btn-open-code-editor" id="openScriptNodeEditor"><span>${flowPalette.icon('code',14)} 打开代码编辑器编写脚本</span><span class="script-btn-badge">${scriptCountText}</span></button>${scriptPreview}<p class="prop-hint">逐仓库执行时会自动进入每个仓库根目录，无需手写 cd。</p></div>`:'';
+    const scriptPane=deployment?deploymentPane(n):n.type==='script'?`<div class="fd-row2"><div class="fd-field"><label>脚本语言</label><select class="select" data-p="scriptLanguage"><option value="shell" ${n.scriptLanguage!=='python'?'selected':''}>Shell</option><option value="python" ${n.scriptLanguage==='python'?'selected':''}>Python</option></select></div><div class="fd-field"><label>执行范围</label><select class="select" data-p="executionScope"><option value="run" ${n.executionScope!=='repositories'?'selected':''}>Run 工作区</option><option value="repositories" ${n.executionScope==='repositories'?'selected':''}>每个代码仓库</option></select></div></div><div class="fd-field"><label>脚本内容</label><button type="button" class="script-editor-launch-btn btn-open-code-editor" id="openScriptNodeEditor"><span>${flowPalette.icon('code',14)} 打开代码编辑器编写脚本</span><span class="script-btn-badge">${scriptCountText}</span></button>${scriptPreview}<p class="prop-hint">逐仓库执行时会自动进入每个仓库根目录，无需手写 cd。</p></div>`:'';
     const approvalPane=n.type==='approval'?`${flowApproverPane(n)}<div class="fd-field"><label>需要确认什么（可选）</label><textarea class="input" rows="4" data-p="taskPrompt" placeholder="例如：检查 MR 的改动范围和测试结果，确认可以上线">${escapeHTML(n.taskPrompt||'')}</textarea><p class="prop-hint">确认步骤会停在「待我确认」，批准后才继续；这段说明会和上下游一起展示给确认人。</p></div><div class="fd-field"><label>${lfT('当前连接','Current connections')}</label>${flowGateConnectionList(flowGateConnections(n))}<p class="prop-hint">${lfT('若希望门禁控制某一步，请在画布上把门禁连到对应的前后步骤。','Connect the gate to the appropriate steps to control when they run.')}</p></div>`:'';
     const nodePromptPane=n.type==='agent'?flowFold('nodePrompt','节点提示词','本节点额外要求',`<div class="fd-field"><label>${lfT('本节点补充提示词（可选）','Additional prompt for this step (optional)')}</label><textarea class="input" rows="4" data-p="nodePrompt" placeholder="${escapeHTML(lfT('例如：只检查登录限流相关代码，并补充边界测试','Example: Only check login rate-limiting code and add boundary tests'))}">${escapeHTML(n.nodePrompt||'')}</textarea><p class="prop-hint">${lfT('执行时会追加到角色 Prompt 后面；同一个角色可以在不同节点使用不同要求。','Appended after the role prompt at runtime; the same role can use different instructions on different steps.')}</p></div>`,false):'';
     const scriptArtifacts=!deployment&&n.type==='script'?`<div class="fd-field"><label>本节点产物契约</label><div id="artifactContractRows">${artifactRowsHTML(n)}</div><button type="button" class="fd-btn ghost sm" id="addSOPHandoff">${flowPalette.icon('plus',13)}<span>增加产物</span></button></div>`:'';
@@ -1525,6 +1593,7 @@ function renderProperties(){
     const adv=flowFold('adv','高级','重试 · 返工 · 统计',`<div class="fd-row2"><div class="fd-field"><label>单轮最多试几次</label><input class="input" type="number" min="1" max="9" data-p="maxAttempts" value="${n.maxAttempts||1}"></div><div class="fd-field"><label>最多返工几轮</label><input class="input" type="number" min="1" max="20" data-p="maxReworks" value="${n.maxReworks||3}"></div></div><div class="fd-field"><label>返工策略</label><select class="select" data-p="retryStrategy"><option value="targeted_fix" ${n.retryStrategy!=='full_redo'?'selected':''}>只修失败项</option><option value="full_redo" ${n.retryStrategy==='full_redo'?'selected':''}>整步重做</option></select></div>${n.type==='script'?`<label class="fd-check"><input type="checkbox" data-p="runOnWorkspaceRebuild" ${n.runOnWorkspaceRebuild?'checked':''}><span>工作区重建时先执行（脚本需可重复执行）</span></label>`:''}${metric}`,false);
     host.innerHTML=`${flowDrawerHead(n,kind,FLOW_NODE_TYPES[kind].label)}<div class="fd-db">${main}${deployment?'':gates+fail+runnerPane+nodeMentionsPane(n)+flowRoutingPane(n)+adv}</div><div class="fd-df"><span class="fd-df-hint"><kbd>F2</kbd> 重命名 · <kbd>⌘D</kbd> 复制 · <kbd>Del</kbd> 删除 · <kbd>⌘Z</kbd> 撤销</span></div>`;
     bindNodeProperties(host,n);
+    if(deployment)bindDeployment(host,n);
     if(!deployment){
       bindNodeMentions(host,n);
       if(n.type==='approval')bindFlowApproverPane(host,n);
@@ -1671,6 +1740,10 @@ async function discardWorkflow(){
   state.workflow=clone(state.workflowSaved);state.selectedNode=null;state.connectFrom=null;state.connectCursor=null;state.renamingNode=null;markWorkflowClean();flowHistory.clear();renderAll();toast('已取消修改');
 }
 async function saveWorkflow(){
+  for(const node of state.workflow.nodes.filter(isDeploymentNode)){
+    const warning=deploymentWarning(node);
+    if(warning){toast(warning);throw new Error(warning)}
+  }
   if(catalogGeneric(state.workflow)&&!isPlatformAdmin()){toast(flowReadOnlyReason());throw new Error('generic LOOP is read-only')}
   if(catalogForeign(state.workflow?.projectId)){toast(flowReadOnlyReason());throw new Error('shared LOOP is read-only')}
   if(state.workflow?.status==='archived'){toast(flowReadOnlyReason());throw new Error('archived LOOP is read-only')}

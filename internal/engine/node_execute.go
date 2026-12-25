@@ -968,7 +968,14 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 				reported.reset()
 			}
 			if strings.TrimSpace(node.Script) == deployScript {
-				return e.deployIssue(ctx, current, wf, node, sb.Workspace(), executionAttempt, func(msg string) {
+				_, contracts, configErr := deploymentConfig(node)
+				if configErr != nil {
+					return "", configErr
+				}
+				effectiveNode.ArtifactOutputs = contracts
+				deploymentOutputs := newReportedOutputs(nil)
+				outputs = deploymentOutputs
+				return e.deployIssue(ctx, current, wf, node, sb.Workspace(), executionAttempt, deploymentOutputs, func(msg string) {
 					sink(domain.TelemetryEvent{Category: "script", Name: "deployment.progress", Phase: "progress", Message: msg})
 				})
 			}

@@ -36,8 +36,20 @@ type WorkflowRequirement struct {
 	Setup  string `json:"setup,omitempty"` // settings (personal credentials) | mcp (MCP management)
 }
 
+type DeploymentSettings struct {
+	IntervalSeconds int    `json:"intervalSeconds"`
+	TimeoutMinutes  int    `json:"timeoutMinutes"`
+	Services        string `json:"services,omitempty"`
+	ReportOnly      bool   `json:"reportOnly,omitempty"`
+	AnalyzeFailure  bool   `json:"analyzeFailure,omitempty"`
+	AgentID         string `json:"agentId,omitempty"`
+	SkillID         string `json:"skillId,omitempty"`
+	Prompt          string `json:"prompt"`
+}
+
 type WorkflowNode struct {
-	KnowledgeRefs []KnowledgeRef `json:"knowledgeRefs,omitempty"`
+	Deployment    *DeploymentSettings `json:"deployment,omitempty"`
+	KnowledgeRefs []KnowledgeRef      `json:"knowledgeRefs,omitempty"`
 	// TaskPrompt is what an approval node asks its approver to check
 	// (「需要确认什么」). Role nodes take their whole brief from the role's
 	// prompt; the field is not read for them.

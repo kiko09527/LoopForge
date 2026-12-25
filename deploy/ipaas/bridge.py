@@ -84,7 +84,8 @@ class Journal:
                             (result, pid, status, elapsed, rid))
 
 
-def execute(client, journal, job, progress, clock=time.monotonic, sleep=time.sleep):
+def execute(client, journal, job, progress, clock=time.monotonic, sleep=time.sleep,
+            interval=INTERVAL, limit=LIMIT):
     rid, body, action, pid, status, elapsed = job
     name = body["name"]
     if action == "success":
@@ -101,30 +102,39 @@ def execute(client, journal, job, progress, clock=time.monotonic, sleep=time.sle
     journal.save(rid, "tracking", pid, status, 0)
     progress(f"{name} · 跟踪流水线 {pid}")
     result = "tracking"
-    for offset in range(INTERVAL, LIMIT + 1, INTERVAL):
+    offset = min(interval, limit)
+    while True:
         sleep(max(0, start + offset - clock()))
-        if clock() - start > LIMIT + 1:
-            break
+        final = offset == limit
         try:
-            status = client.detail(pid, min(15, LIMIT + 1 - offset))
+            status = client.detail(pid, 5 if final else min(15, limit - offset))
         except Exception:
             progress(f"{name} · 流水线 {pid} 查询异常")
-            continue
-        progress(f"{name} · 流水线 {pid} · 状态 {status} · {offset} 秒")
-        if status == 4:
-            result = "success"
-            break
-        if offset == LIMIT:
-            result = "failed"
+            if final:
+                break
+        else:
+            progress(f"{name} · 流水线 {pid} · 状态 {status} · {offset} 秒")
+            if status == 4:
+                result = "success"
+                break
+            if final:
+                result = "failed"
+                break
+        offset = min(limit, max(offset + interval, (int(clock()-start)//interval + 1)*interval))
     elapsed = int(clock() - start)
     journal.save(rid, result, pid, status, elapsed)
-    label = {"success": "成功", "failed": "失败（12 分钟未成功）",
+    label = {"success": "成功", "failed": f"失败（{limit//60} 分钟未成功）",
              "tracking": "失败（查询异常，重跑续查原流水线）"}[result]
     progress(f"{name} · {label}")
     return label, pid, status, elapsed, result == "success"
 
 
 def batch(req, catalog, client, journal, progress):
+    interval = req.get("IntervalSeconds", INTERVAL)
+    minutes = req.get("TimeoutMinutes", LIMIT // 60)
+    if (type(interval) is not int or type(minutes) is not int
+            or not 5 <= interval <= 300 or not 1 <= minutes <= 60 or interval > minutes * 60):
+        raise ValueError("invalid polling settings")
     rows = targets(req, catalog)
     client.configure()
     plan = client.plan([name + "=" + item["Branch"] for name, item in rows.items()])
@@ -134,10 +144,10 @@ def batch(req, catalog, client, journal, progress):
         raise ValueError()
     jobs = journal.reserve(req, rows, plan)
     progress(f"预检通过 · {len(jobs)} 个工程 · 并行部署至测试环境")
-    lines = []
+    lines, results = [], []
     count = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-        futures = [pool.submit(execute, client, journal, job, progress) for job in jobs]
+        futures = [pool.submit(execute, client, journal, job, progress, interval=interval, limit=minutes*60) for job in jobs]
         for job, future in zip(jobs, futures):
             body = job[1]
             name = body["name"]
@@ -146,10 +156,13 @@ def batch(req, catalog, client, journal, progress):
             except Exception:
                 label, pid, status, elapsed, ok = "执行异常，核对记录", None, None, 0, False
             count += int(ok)
+            results.append(dict(name=name, branch=body["deploybranch"], sha=rows[name]["SHA"],
+                                appId=body["appid"], pipelineId=pid, status=status,
+                                elapsedSeconds=elapsed, success=ok, label=label))
             log = f"[流水线 {pid}]({client.BASE}/appcenter/log?id={pid})" if pid else "无流水线编号"
             lines.append(f"- **{name}** · 应用 {body['appid']} · `{body['deploybranch']}` · "
                          f"`{rows[name]['SHA']}` · {label} · {elapsed} 秒 · 状态 {status if status is not None else '未知'} · {log}")
-    return {"Success": count == len(jobs),
+    return {"Results": results, "Success": count == len(jobs),
             "Report": f"成功 {count} 个，失败或未确认 {len(jobs)-count} 个\n\n" + "\n".join(lines)}
 
 
