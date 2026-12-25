@@ -1,0 +1,19 @@
+[Unit]
+Description=LoopForge fixed member-python Docker worker
+After=docker.service
+[Service]
+DynamicUser=yes
+User=lf-member-worker
+SupplementaryGroups=docker
+StateDirectory=loopforge-member-python
+StateDirectoryMode=0700
+Environment=HOME=/tmp
+StandardInput=socket
+ExecStart=/usr/bin/python3 -I -B /opt/loopforge/bin/member-worker.py
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+RuntimeMaxSec=63min

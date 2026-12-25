@@ -9,3 +9,9 @@
 测试使用 python3 -B -m unittest 及 go test ./internal/engine ./internal/gitwork -run Deployment。
 
 工程范围留空时并行发布全部变更工程，指定子集时请填写本需求可写工程名，用英文逗号分隔。产物在 deploy/ 下，支持调整计划、结果和报告路径。失败始终阻止测试，可选择是否将报告同步至需求评论。新建节点默认启用失败分析，旧节点保留原开关，部署提示词在主配置里编辑，默认文案跟随间隔和超时调整。启用分析后向共享模型提交角色、技能说明、提示词和流水线结果，不读取构建日志。请勿在提示词中填写凭据。
+
+## member-python 例外
+
+仅清单中名称和仓库名均为 member-python 的工程走本机 Docker。沿用开发分支、变更检测、推送校验和失败停止规则。平台从已确认的提交导出 app/ 和 requirements.txt，未压缩归档上限 16 MiB。节点只包含该工程时无需 iPaaS 登录。混合批次统一预检后并发执行，Docker 按容器健康状态判定，不产生流水线编号。
+
+管理员将已审核的 Dockerfile、compose.yaml 和 runtime.env 放在 /etc/loopforge-member-python/ 下，由 root 管理。服务名 api，镜像 member-python:local，容器 member-python-api-1，必须配置健康检查。分支提交不能覆盖这些文件。安装 member_worker.py 到 /opt/loopforge/bin/member-worker.py，安装同目录的 loopforge-member-python 两个 systemd 单元，SocketUser 与本机部署桥账号一致。执行 systemctl daemon-reload 并启用 loopforge-member-python.socket。只有专用工作进程使用 Docker 组权限，部署桥和业务容器均无需访问 Docker 套接字。构建失败保持旧版本，切换或健康检查失败尝试恢复旧镜像。

@@ -18,7 +18,10 @@ import (
 // snapshots. It is intercepted before any shell or runner dispatch.
 const deployScript = "loopforge:ipaas-deploy:v1"
 
-type deployTarget struct{ URL, Branch, SHA string }
+type deployTarget struct {
+	URL, Branch, SHA string
+	Source           []byte `json:",omitempty"`
+}
 type deployRequest struct {
 	Project, Issue, Run, Node       string
 	IntervalSeconds, TimeoutMinutes int
@@ -179,7 +182,15 @@ func (e *Engine) deployIssue(ctx context.Context, r domain.Run, wf domain.Workfl
 			return report, fmt.Errorf("%s: %w", rc.Name, err)
 		}
 		plan = append(plan, plannedService{names[rc.CloneURL], rc.WorkBranch, sha})
-		req.Targets = append(req.Targets, deployTarget{rc.CloneURL, rc.WorkBranch, sha})
+		target := deployTarget{URL: rc.CloneURL, Branch: rc.WorkBranch, SHA: sha}
+		if names[rc.CloneURL] == "member-python" {
+			// Send only the committed build inputs, never the checkout, credentials or Compose file.
+			target.Source, err = gitwork.RunOfflineWorkspaceGit(ctx, dir, "archive", "--format=tar", sha, "--", "app", "requirements.txt")
+			if err != nil || len(target.Source) == 0 || len(target.Source) > 16<<20 {
+				return report, errors.New("member-python 打包失败，请检查 app、requirements.txt 和 16 MiB 大小限制")
+			}
+		}
+		req.Targets = append(req.Targets, target)
 		notify(fmt.Sprintf("%s · %s · 已推送 %s", names[rc.CloneURL], rc.WorkBranch, sha))
 	}
 	if len(req.Targets) > 0 {

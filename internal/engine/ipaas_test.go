@@ -96,6 +96,12 @@ func TestDeploymentGraph(t *testing.T) {
 }
 
 func TestDeploymentIssueEndToEnd(t *testing.T) {
+	for _, name := range []string{"demo", "member-python"} {
+		t.Run(name, func(t *testing.T) { testDeploymentIssue(t, name) })
+	}
+}
+
+func testDeploymentIssue(t *testing.T, name string) {
 	st, err := repo.OpenTest()
 	if err != nil {
 		t.Fatal(err)
@@ -108,8 +114,8 @@ func TestDeploymentIssueEndToEnd(t *testing.T) {
 		}
 	}
 	root := t.TempDir()
-	remote := filepath.Join(root, "demo.git")
-	dir := filepath.Join(root, "demo")
+	remote := filepath.Join(root, name+".git")
+	dir := filepath.Join(root, name)
 	testGit(t, root, "init", "--bare", remote)
 	testGit(t, root, "init", "-b", "master", dir)
 	testGit(t, dir, "config", "user.name", "test")
@@ -120,14 +126,19 @@ func TestDeploymentIssueEndToEnd(t *testing.T) {
 	testGit(t, dir, "checkout", "-b", "feature/example")
 	check(gitwork.RecordBaseline(dir, "master"))
 	check(os.WriteFile(filepath.Join(dir, "file"), []byte("content"), 0600))
+	if name == "member-python" {
+		check(os.Mkdir(filepath.Join(dir, "app"), 0700))
+		check(os.WriteFile(filepath.Join(dir, "app", "main.py"), []byte("print(1)"), 0600))
+		check(os.WriteFile(filepath.Join(dir, "requirements.txt"), nil, 0600))
+	}
 	cat := filepath.Join(root, "catalog")
-	catalog, _ := json.Marshal([]map[string]string{{"url": remote, "name": "demo"}})
+	catalog, _ := json.Marshal([]map[string]string{{"url": remote, "name": name}})
 	check(os.WriteFile(cat, catalog, 0600))
 	t.Setenv("LOOPFORGE_REPOSITORY_CATALOG_FILE", cat)
 	check(st.PutUser(domain.User{ID: 801, LoginName: "release-test"}))
 	check(st.PutProject(domain.Project{ID: "example", Key: "EXAMPLE", Name: "Example", OwnerID: 801}))
-	check(st.PutRepository(domain.Repository{ID: "demo", ProjectID: "example", Name: "demo", CloneURL: remote, DefaultBranch: "master"}))
-	check(st.PutIssue(domain.Issue{ID: "issue", ProjectID: "example", Title: "KHJZ-654321 示例需求", Status: "in_progress", RepositoryID: "demo"}))
+	check(st.PutRepository(domain.Repository{ID: name, ProjectID: "example", Name: name, CloneURL: remote, DefaultBranch: "master"}))
+	check(st.PutIssue(domain.Issue{ID: "issue", ProjectID: "example", Title: "KHJZ-654321 示例需求", Status: "in_progress", RepositoryID: name}))
 	socket := filepath.Join(root, "s")
 	t.Setenv("LOOPFORGE_DEPLOY_SOCKET", socket)
 	l, err := net.Listen("unix", socket)
@@ -150,7 +161,7 @@ func TestDeploymentIssueEndToEnd(t *testing.T) {
 	e := New(st, runtime.NewManagerWithLimit(t.TempDir(), 1))
 	n := domain.WorkflowNode{ID: "deploy", Type: "script", Script: deployScript}
 	wf := domain.WorkflowDefinition{Nodes: []domain.WorkflowNode{{ID: "check"}, n}, Edges: []domain.WorkflowEdge{{Source: "check", Target: "deploy"}}}
-	r := domain.Run{ID: "run", ExecutionContext: domain.TelemetryContext{ProjectID: "example", IssueID: "issue", ResponsibleUserID: 801}, Nodes: map[string]*domain.NodeRun{"check": {Status: "succeeded"}}, Repository: domain.RepositoryContext{RepositoryID: "demo", WorkspaceDir: "demo", CloneURL: remote, Name: "demo", WorkBranch: "feature/example", BaseBranch: "master"}}
+	r := domain.Run{ID: "run", ExecutionContext: domain.TelemetryContext{ProjectID: "example", IssueID: "issue", ResponsibleUserID: 801}, Nodes: map[string]*domain.NodeRun{"check": {Status: "succeeded"}}, Repository: domain.RepositoryContext{RepositoryID: name, WorkspaceDir: name, CloneURL: remote, Name: name, WorkBranch: "feature/example", BaseBranch: "master"}}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	n.Deployment = &domain.DeploymentSettings{IntervalSeconds: 23, TimeoutMinutes: 1}
@@ -169,6 +180,12 @@ func TestDeploymentIssueEndToEnd(t *testing.T) {
 		t.Fatal(subject)
 	}
 	request := <-requests
+	if len(request.Targets) != 1 || (len(request.Targets[0].Source) > 0) != (name == "member-python") {
+		t.Fatal("wrong build inputs")
+	}
+	if name == "member-python" && !strings.Contains(string(request.Targets[0].Source), "comment="+request.Targets[0].SHA) {
+		t.Fatal("archive revision mismatch")
+	}
 	_, n.ArtifactOutputs, err = deploymentConfig(n)
 	check(err)
 	downstream := domain.WorkflowNode{ID: "test", Type: "script", Script: "true"}

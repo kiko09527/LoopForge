@@ -49,6 +49,48 @@ class Deployment(unittest.TestCase):
         with patch.object(bridge, "execute", fast):
             return bridge.batch(self.req, self.catalog, self.client, self.journal, lambda msg: None)
 
+    def add_member(self):
+        url = "https://example.test/member-python.git"
+        self.catalog.append(dict(name="member-python", url=url))
+        self.req["Targets"].append(dict(URL=url, Branch="feature/points", SHA="b"*40, Source="test"))
+
+    @patch.object(bridge, "docker_call", return_value=dict(success=True, label="healthy"))
+    def test_member_only_no_ipaas(self, call):
+        self.req["Targets"] = []
+        self.add_member()
+        with patch.object(self.client, "configure", side_effect=AssertionError):
+            result = self.batch()
+            self.assertTrue(result["Success"])
+            self.assertEqual(result["Results"][0]["method"], "docker")
+            self.assertIn("本机 Docker", result["Report"])
+            self.assertIn("跳过", self.batch()["Report"])
+        self.assertEqual(call.call_count, 3)
+        self.assertEqual(self.client.posts, [])
+
+    def test_mixed_parallel_and_failure(self):
+        self.req["Targets"] = self.req["Targets"][:1]
+        self.add_member()
+        def deploy(item, minutes, check=False):
+            if not check:
+                self.client.barrier.wait()
+            return dict(success=check, label="rollback")
+        with patch.object(bridge, "docker_call", deploy):
+            result = self.batch()
+        self.assertFalse(result["Success"])
+        self.assertEqual(self.client.posts, ["a"])
+        self.assertEqual([r["success"] for r in result["Results"]], [True, False])
+        self.assertIn("rollback", result["Report"])
+
+    @patch.object(bridge, "docker_call", return_value=dict(success=False))
+    def test_member_preflight_stops_batch(self, call):
+        self.add_member()
+        self.assertFalse(self.batch()["Success"])
+        self.assertEqual(self.client.posts, [])
+        self.req["Targets"][-1]["Branch"] = "main"
+        with self.assertRaises(ValueError):
+            self.batch()
+        call.assert_called_once()
+
     def test_custom_deadline(self):
         self.req.update(IntervalSeconds=23, TimeoutMinutes=1)
         result = self.batch()

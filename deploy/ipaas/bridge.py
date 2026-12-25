@@ -14,6 +14,35 @@ from urllib.parse import quote
 
 INTERVAL = 20
 LIMIT = 720
+LOCAL = "member-python"
+LOCAL_SOCKET = "/run/loopforge-member-python.sock"
+
+
+def docker_call(item, minutes, check=False):
+    with socket.socket(socket.AF_UNIX) as conn:
+        conn.settimeout(15 if check else minutes * 60 + 120)
+        conn.connect(LOCAL_SOCKET)
+        data = dict(sha=item["SHA"], source=item["Source"], minutes=minutes, check=check)
+        conn.sendall((json.dumps(data) + "\n").encode())
+        return json.loads(conn.makefile("rb").readline(4096))
+
+
+def docker_job(journal, job, item, progress, minutes):
+    rid, _, action, _, status, elapsed = job
+    if action == "success":
+        return "已成功，跳过", None, status, elapsed, True
+    start = time.monotonic()
+    progress("member-python · 本机 Docker 构建和健康检查")
+    try:
+        reply = docker_call(item, minutes)
+        ok, label = reply["success"], reply["label"]
+        state = "success" if ok else "failed"
+    except Exception:
+        state, ok, label = "unknown", False, "Docker 结果未确认，请核对容器状态"
+    elapsed = int(time.monotonic() - start)
+    journal.save(rid, state, None, None, elapsed)
+    progress(f"member-python · {label}")
+    return label, None, None, elapsed, ok
 
 
 def load_client(path):
@@ -136,18 +165,34 @@ def batch(req, catalog, client, journal, progress):
             or not 5 <= interval <= 300 or not 1 <= minutes <= 60 or interval > minutes * 60):
         raise ValueError("invalid polling settings")
     rows = targets(req, catalog)
-    client.configure()
-    plan = client.plan([name + "=" + item["Branch"] for name, item in rows.items()])
-    if ([p["name"] for p in plan] != list(rows)
-            or any(p["envid"] != 0 or p["canary"] != 0 or p["deploybranch"] != rows[p["name"]]["Branch"]
-                   for p in plan)):
-        raise ValueError()
+    remote = [name for name in rows if name != LOCAL]
+    plan = []
+    if LOCAL in rows:
+        try:
+            ready = docker_call(rows[LOCAL], minutes, check=True)["success"]
+        except (KeyError, OSError, ValueError):
+            ready = False
+        if not ready:
+            return {"Success": False, "Report": "member-python 本机 Docker 预检失败，未发布"}
+    if remote:
+        client = client or load_client(os.environ["IPAAS_CLIENT"])
+        client.configure()
+        plan = client.plan([name + "=" + rows[name]["Branch"] for name in remote])
+        if ([p["name"] for p in plan] != remote
+                or any(p["envid"] != 0 or p["canary"] != 0 or p["deploybranch"] != rows[p["name"]]["Branch"]
+                       for p in plan)):
+            raise ValueError()
+    if LOCAL in rows:
+        plan.append(dict(name=LOCAL, appid=None, deploybranch=rows[LOCAL]["Branch"]))
     jobs = journal.reserve(req, rows, plan)
     progress(f"预检通过 · {len(jobs)} 个工程 · 并行部署至测试环境")
     lines, results = [], []
     count = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-        futures = [pool.submit(execute, client, journal, job, progress, interval=interval, limit=minutes*60) for job in jobs]
+        futures = [pool.submit(docker_job, journal, job, rows[LOCAL], progress, minutes)
+                   if job[1]["name"] == LOCAL else
+                   pool.submit(execute, client, journal, job, progress, interval=interval, limit=minutes*60)
+                   for job in jobs]
         for job, future in zip(jobs, futures):
             body = job[1]
             name = body["name"]
@@ -157,8 +202,13 @@ def batch(req, catalog, client, journal, progress):
                 label, pid, status, elapsed, ok = "执行异常，核对记录", None, None, 0, False
             count += int(ok)
             results.append(dict(name=name, branch=body["deploybranch"], sha=rows[name]["SHA"],
+                                method="docker" if name == LOCAL else "ipaas",
                                 appId=body["appid"], pipelineId=pid, status=status,
                                 elapsedSeconds=elapsed, success=ok, label=label))
+            if name == LOCAL:
+                lines.append(f"- **{name}** · 本机 Docker · `{body['deploybranch']}` · "
+                             f"`{rows[name]['SHA']}` · {label} · {elapsed} 秒")
+                continue
             log = f"[流水线 {pid}]({client.BASE}/appcenter/log?id={pid})" if pid else "无流水线编号"
             lines.append(f"- **{name}** · 应用 {body['appid']} · `{body['deploybranch']}` · "
                          f"`{rows[name]['SHA']}` · {label} · {elapsed} 秒 · 状态 {status if status is not None else '未知'} · {log}")
@@ -179,15 +229,15 @@ def main():
 
     conn.settimeout(10)
     try:
-        request = json.loads(conn.makefile("rb").readline(65536))
+        request = json.loads(conn.makefile("rb").readline(23 << 20))
         catalog = json.loads(Path(os.environ["LOOPFORGE_REPOSITORY_CATALOG_FILE"]).read_text())
-        client = load_client(os.environ["IPAAS_CLIENT"])
         journal = Journal(os.environ["IPAAS_HISTORY"])
         if request == {"Check": True}:
+            client = load_client(os.environ["IPAAS_CLIENT"])
             client.configure()
             result = {"Success": True, "Report": f"工程清单 {len(catalog)} 项，认证正常"}
         else:
-            result = batch(request, catalog, client, journal, lambda msg: send({"Progress": msg}))
+            result = batch(request, catalog, None, journal, lambda msg: send({"Progress": msg}))
     except Exception as exc:
         message = "部署预检或记录异常，请检查工程清单、登录、应用与锁分支，核对平台后重试"
         if type(exc) is RuntimeError and str(exc).startswith("存在进行中"):

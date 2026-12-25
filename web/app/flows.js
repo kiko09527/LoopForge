@@ -349,7 +349,7 @@ function deploymentPrompt(seconds=20,minutes=12){
 2. 自动识别各工程的开发分支和提交号。
 3. 仅部署存在实际代码变更的工程。
 4. 确认代码已成功推送至远程仓库。
-5. Git 工程名称与 iPaaS 服务名称一致。
+5. member-python 由本机 Docker 部署，其余工程名称与 iPaaS 服务名称一致。
 6. 自动获取应用 ID 和锁定分支。
 7. 所有工程一次性并行部署。
 8. 禁止部署 master、main 主分支。
@@ -402,7 +402,7 @@ function deploymentPane(n){
     return select(key,opts);
   };
   const skills=(state.data.skills||[]).filter(x=>x.shared||x.projectId===state.workflow.projectId);
-  return `<p class="prop-hint">测试环境 · 同名服务并行发布。请先汇合开发、评审和构建节点，再把成功出口连到测试节点。失败后停止，核对流水线后可手动重跑。自动推送需求开发分支，只发布有变更的可写工程。</p>
+  return `<p class="prop-hint">测试环境 · member-python 走本机 Docker，其他工程走 iPaaS，并行发布。请先汇合开发、评审和构建节点，再把成功出口连到测试节点。失败后停止，核对流水线后可手动重跑。自动推送需求开发分支，只发布有变更的可写工程。</p>
     <div class="fd-row2">${field('轮询间隔（秒）',number('intervalSeconds',5,300))}${field('超时时间（分钟）',number('timeoutMinutes',1,60))}</div>
     <p class="prop-hint">间隔 5–300 秒，超时 1–60 分钟。每条流水线单独计时，截止时再查一次。状态 4 为成功，超时停止下游测试，不取消远端任务。</p>
     <p role="alert" id="deployWarning">${escapeHTML(deploymentWarning(n))}</p>
@@ -637,7 +637,7 @@ function nodeMeta(n){
     }
     return {kind:'agent',subtitle,tags};
   }
-  if(isDeploymentNode(n))return {kind:'script',subtitle:'iPaaS · 测试环境',tags:[{text:(n.deployment?.intervalSeconds??20)+' 秒轮询'},{text:(n.deployment?.timeoutMinutes??12)+' 分钟超时'}]};
+  if(isDeploymentNode(n))return {kind:'script',subtitle:'自动部署 · 测试环境',tags:[{text:(n.deployment?.intervalSeconds??20)+' 秒轮询'},{text:(n.deployment?.timeoutMinutes??12)+' 分钟超时'}]};
   if(n.type==='script'){
     const line=(n.script||'').trim().split('\n')[0];
     return {kind:'script',subtitle:n.scriptLanguage==='python'?'Python 脚本':'Shell 脚本',tags:[line?{text:line,mono:true}:{text:'未配置脚本',warn:true}]};

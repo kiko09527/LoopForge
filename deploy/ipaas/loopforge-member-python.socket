@@ -1,0 +1,10 @@
+[Unit]
+Description=LoopForge member-python deployment
+[Socket]
+ListenStream=/run/loopforge-member-python.sock
+SocketUser=ipaas
+SocketMode=0600
+Accept=yes
+MaxConnections=4
+[Install]
+WantedBy=sockets.target
