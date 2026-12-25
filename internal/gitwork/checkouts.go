@@ -161,6 +161,9 @@ func ExistingSOPCheckout(ctx context.Context, dir, remote string) (bool, error) 
 // ContinueSOPCheckout starts the generated work branch at the conversation's
 // current HEAD. Use a regular checkout so staged and unstaged edits survive.
 func ContinueSOPCheckout(ctx context.Context, dir, branch string) error {
+	if err := CheckBranchWrite(branch); err != nil {
+		return err
+	}
 	if branch == "" {
 		return nil
 	}
@@ -184,6 +187,9 @@ func ContinueSOPCheckout(ctx context.Context, dir, branch string) error {
 // switches back to fallbackBranch (or a safe local/detached target) without
 // --force before deleting the branch ref.
 func CleanupLocalSOPBranch(ctx context.Context, dir, branch, fallbackBranch string) (bool, error) {
+	if err := CheckBranchWrite(branch); err != nil {
+		return false, err
+	}
 	branch = strings.TrimSpace(branch)
 	if dir == "" || branch == "" {
 		return false, nil

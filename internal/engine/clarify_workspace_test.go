@@ -146,7 +146,7 @@ func TestPrepareRepositorySeedsAnEmptyRemote(t *testing.T) {
 			remote := filepath.Join(t.TempDir(), "empty.git")
 			mustGit(t, "", "init", "--bare", "-q", remote)
 			workspace := filepath.Join(t.TempDir(), "checkout")
-			repository := domain.RepositoryContext{RepositoryID: "repo", CloneURL: remote, DefaultBranch: "master", BaseBranch: tc.base, IntegrateBranch: tc.integrate, WorkBranch: "feature/first"}
+			repository := domain.RepositoryContext{RepositoryID: "repo", CloneURL: remote, DefaultBranch: "main", BaseBranch: tc.base, IntegrateBranch: tc.integrate, WorkBranch: "feature/first"}
 			if err := prepareRepository(context.Background(), workspace, repository); err != nil {
 				t.Fatal(err)
 			}
@@ -155,7 +155,7 @@ func TestPrepareRepositorySeedsAnEmptyRemote(t *testing.T) {
 				t.Fatalf("work branch = %q, %v", branch, err)
 			}
 			heads, err := gitC(context.Background(), workspace, "ls-remote", "--heads", "origin")
-			if err != nil || !strings.Contains(heads, "refs/heads/master") {
+			if err != nil || !strings.Contains(heads, "refs/heads/main") {
 				t.Fatalf("default branch not published: %q, %v", heads, err)
 			}
 			if tc.integrate != "" && !strings.Contains(heads, "refs/heads/"+tc.integrate) {
@@ -178,5 +178,17 @@ func TestPrepareRepositorySeedsAnEmptyRemote(t *testing.T) {
 	mustGit(t, source, "push", "-q", remote, "HEAD:refs/heads/main")
 	if err := prepareRepository(context.Background(), filepath.Join(t.TempDir(), "c"), domain.RepositoryContext{RepositoryID: "r", CloneURL: remote, DefaultBranch: "master", WorkBranch: "w"}); err == nil {
 		t.Fatal("a non-empty remote without the base branch was seeded")
+	}
+}
+
+func TestEmptyMasterNeverSeeded(t *testing.T) {
+	remote := filepath.Join(t.TempDir(), "bare.git")
+	mustGit(t, "", "init", "--bare", "-q", remote)
+	err := prepareRepository(context.Background(), filepath.Join(t.TempDir(), "w"), domain.RepositoryContext{RepositoryID: "repo", CloneURL: remote, DefaultBranch: "master", WorkBranch: "feature/new"})
+	if err == nil || !strings.Contains(err.Error(), "master") {
+		t.Fatal(err)
+	}
+	if out, err := gitC(context.Background(), remote, "branch", "--list"); err != nil || out != "" {
+		t.Fatal(out, err)
 	}
 }

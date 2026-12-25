@@ -20,6 +20,9 @@ func shouldSeedIntegrateBranch(r domain.RepositoryContext, b string) bool {
 }
 
 func publishIntegrateBranch(ctx context.Context, w, b string) error {
+	if err := gitwork.CheckBranchWrite(b); err != nil {
+		return err
+	}
 	ensureGitIdentity(ctx, w)
 	if _, err := gitC(ctx, w, "checkout", "-B", b); err != nil {
 		return err

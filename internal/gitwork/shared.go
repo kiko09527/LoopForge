@@ -25,6 +25,9 @@ import (
 // the work branch), or the conflicting paths when the merge cannot be done
 // automatically. Conflicts are reported, never pushed.
 func MergeWorkIntoSharedBranch(ctx context.Context, workspace, workBranch, targetBranch string) (string, []string, error) {
+	if err := CheckBranchWrite(targetBranch); err != nil {
+		return "", nil, err
+	}
 	workBranch, targetBranch = strings.TrimSpace(workBranch), strings.TrimSpace(targetBranch)
 	if workBranch == "" || targetBranch == "" {
 		return "", nil, fmt.Errorf("直推共享分支需要工作分支和目标分支")

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	stdsync "sync"
 	"sync/atomic"
 	"testing"
@@ -252,7 +253,7 @@ func TestEnsureAndMergeBranchMRCreatesReusesAndMerges(t *testing.T) {
 				if searches == 1 {
 					result = []map[string]any{}
 				} else {
-					result = []map[string]any{{"id": 27000042, "iid": 42, "state": "opened"}}
+					result = []map[string]any{{"id": 27000042, "iid": 42, "state": "opened", "target_branch": "release/2026"}}
 				}
 			} else {
 				result = map[string]any{"ok": true}
@@ -279,5 +280,13 @@ func TestEnsureAndMergeBranchMRCreatesReusesAndMerges(t *testing.T) {
 	}
 	if calls[0].Args["source_branch"] != "agentflow/integration" || calls[0].Args["target_branch"] != "release/2026" {
 		t.Fatalf("search did not use configured branches: %+v", calls[0].Args)
+	}
+}
+
+func TestMasterMergeBlocked(t *testing.T) {
+	for _, project := range []string{"github:example/demo", "team/project"} {
+		if _, err := NewService().EnsureAndMergeBranchMR(project, "feature/x", "master", "", ""); err == nil || !strings.Contains(err.Error(), "master") {
+			t.Fatal(project, err)
+		}
 	}
 }

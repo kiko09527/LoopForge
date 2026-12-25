@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
 )
 
 type githubClient struct {
@@ -239,6 +240,12 @@ func (s *Service) githubMergeBranch(project, branch, target, title, description 
 		if err := g.request("POST", "/pulls", map[string]any{"head": branch, "base": target, "title": title, "body": description}, &p); err != nil {
 			return "", err
 		}
+	}
+	if strings.TrimSpace(p.Base.Ref) == "" {
+		return "", fmt.Errorf("无法确认合并目标，禁止合并")
+	}
+	if err := gitwork.CheckBranchWrite(p.Base.Ref); err != nil {
+		return "", err
 	}
 	var result struct {
 		Merged bool `json:"merged"`

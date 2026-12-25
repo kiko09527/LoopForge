@@ -145,6 +145,11 @@ func shouldShallowClone(repository domain.RepositoryContext) bool {
 }
 
 func prepareRepository(ctx context.Context, workspace string, repository domain.RepositoryContext) error {
+	if !repository.ReadOnly {
+		if err := gitwork.CheckBranchWrite(repository.WorkBranch); err != nil {
+			return err
+		}
+	}
 	if repository.RepositoryID == "" {
 		return nil
 	}
@@ -366,12 +371,19 @@ func seedEmptyRepository(ctx context.Context, workspace, remote, defaultBranch, 
 	if lsErr != nil || strings.TrimSpace(heads) != "" {
 		return false, nil
 	}
-	if err := reset(workspace); err != nil {
-		return true, err
-	}
+
 	first := strings.TrimSpace(defaultBranch)
 	if first == "" {
 		first = "master"
+	}
+	if err := gitwork.CheckBranchWrite(first); err != nil {
+		return true, err
+	}
+	if err := gitwork.CheckBranchWrite(baseBranch); err != nil {
+		return true, err
+	}
+	if err := reset(workspace); err != nil {
+		return true, err
 	}
 	for _, args := range [][]string{
 		{"init", "-q", "."},

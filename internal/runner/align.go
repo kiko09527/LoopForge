@@ -37,6 +37,9 @@ func alignBaseline(ctx context.Context, dir string, inv *domain.RunnerInvocation
 	ctx = gitwork.WithSSHKeys(ctx, inv.GitSSHKeys)
 	ctx = invocationGitHTTPContext(ctx, inv)
 	integrate, def := strings.TrimSpace(repo.IntegrateBranch), strings.TrimSpace(repo.DefaultBranch)
+	if err := gitwork.CheckBranchWrite(integrate); err != nil {
+		return domain.RunnerAlignResult{}, err
+	}
 	if integrate == "" || def == "" {
 		return domain.RunnerAlignResult{}, errors.New("align_baseline needs integrate and default branches")
 	}

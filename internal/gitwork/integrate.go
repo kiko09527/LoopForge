@@ -22,6 +22,12 @@ func EnsureIdentity(ctx context.Context, workspace string) {
 // progress so a repair agent can resolve it in the same checkout, and the
 // next call completes it.
 func MergeLatestIntegration(ctx context.Context, w, work, integrate, label string) ([]string, error) {
+	if err := CheckBranchWrite(work); err != nil {
+		return nil, err
+	}
+	if err := CheckBranchWrite(integrate); err != nil {
+		return nil, err
+	}
 	work, integrate = strings.TrimSpace(work), strings.TrimSpace(integrate)
 	if branch, _ := C(ctx, w, "branch", "--show-current"); strings.TrimSpace(branch) != work {
 		if _, err := C(ctx, w, "checkout", work); err != nil {
@@ -89,6 +95,9 @@ func labelled(msg, label string) string {
 // Callers use it to fold the default branch into the integrate baseline or
 // a work branch. It never updates the default branch.
 func MergeLatestRemoteBranch(ctx context.Context, w, branch string) ([]string, error) {
+	if err := checkCurrentBranch(ctx, w); err != nil {
+		return nil, err
+	}
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
 		return nil, nil
@@ -177,6 +186,9 @@ func DropSOPDeliverablesFromIndex(ctx context.Context, w string) {
 
 // CommitStaged commits the index when it differs from HEAD.
 func CommitStaged(ctx context.Context, w, msg string) error {
+	if err := checkCurrentBranch(ctx, w); err != nil {
+		return err
+	}
 	if _, err := C(ctx, w, "diff", "--cached", "--quiet"); err == nil {
 		return nil
 	}

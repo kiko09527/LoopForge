@@ -143,6 +143,9 @@ func AlignIntegrateBaseline(repository domain.RepositoryContext, credentials run
 }
 
 func alignIntegrateBaseline(ctx context.Context, repository domain.RepositoryContext, locks IntegrationLocker) error {
+	if err := gitwork.CheckBranchWrite(repository.IntegrateBranch); err != nil {
+		return err
+	}
 	if !ShouldAlignIntegrate(repository) {
 		return nil
 	}

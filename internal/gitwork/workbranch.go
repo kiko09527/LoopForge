@@ -49,6 +49,9 @@ func RequireNewWorkBranchOnRemote(ctx context.Context, remote, branch string) er
 // exists on remote. Returns (true, nil) when the branch was deleted and
 // (false, nil) when the branch did not exist on the remote.
 func DeleteRemoteWorkBranch(ctx context.Context, remote, branch string) (bool, error) {
+	if err := CheckBranchWrite(branch); err != nil {
+		return false, err
+	}
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
 		return false, nil
@@ -119,6 +122,9 @@ func PushExistingWorkBranch(ctx context.Context, workspace, branch, message stri
 }
 
 func pushWorkBranch(ctx context.Context, workspace, branch, message string, requireExisting bool) (string, error) {
+	if err := CheckBranchWrite(branch); err != nil {
+		return "", err
+	}
 	branch = strings.TrimSpace(branch)
 	if !onWorkBranch(ctx, workspace, branch) {
 		// A merge/rebase in progress is left for its repair node, just as
@@ -234,6 +240,9 @@ func PullExistingWorkBranch(ctx context.Context, workspace, branch string) (stri
 }
 
 func pullWorkBranch(ctx context.Context, workspace, branch string, requireExisting bool) (string, error) {
+	if err := CheckBranchWrite(branch); err != nil {
+		return "", err
+	}
 	branch = strings.TrimSpace(branch)
 	if !onWorkBranch(ctx, workspace, branch) {
 		return "", verifyOffWorkBranch(ctx, workspace, branch, requireExisting)

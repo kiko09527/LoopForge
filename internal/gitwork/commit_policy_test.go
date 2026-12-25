@@ -40,3 +40,29 @@ func TestCommitPolicyRefusesInvalidEarlierCommit(t *testing.T) {
 		t.Fatal("remote advanced")
 	}
 }
+
+func TestMasterWritePolicy(t *testing.T) {
+	ctx := context.Background()
+	for _, branch := range []string{"master", "refs/heads/master", "origin/master"} {
+		if _, err := Push(ctx, "", "origin", "HEAD:"+branch); !errors.Is(err, ErrProtectedBranch) {
+			t.Fatal(branch, err)
+		}
+		if _, err := PushWorkBranch(ctx, "", branch, "test"); !errors.Is(err, ErrProtectedBranch) {
+			t.Fatal(branch, err)
+		}
+		if _, err := DeleteRemoteWorkBranch(ctx, "", branch); !errors.Is(err, ErrProtectedBranch) {
+			t.Fatal(branch, err)
+		}
+		if _, err := CleanupLocalSOPBranch(ctx, "", branch, ""); !errors.Is(err, ErrProtectedBranch) {
+			t.Fatal(branch, err)
+		}
+		if _, _, err := MergeWorkIntoSharedBranch(ctx, "", "fix", branch); !errors.Is(err, ErrProtectedBranch) {
+			t.Fatal(branch, err)
+		}
+	}
+	for _, branch := range []string{"feature/master", "main", "master-fix"} {
+		if err := CheckBranchWrite(branch); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

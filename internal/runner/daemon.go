@@ -1429,6 +1429,9 @@ func checkoutInvocationRepositories(ctx context.Context, workspace string, inv *
 	repos := invocationRepositories(inv)
 	for i := range repos {
 		repo := repos[i]
+		if err := gitwork.CheckBranchWrite(repo.WorkBranch); err != nil {
+			return err
+		}
 		if strings.TrimSpace(repo.CloneURL) == "" {
 			continue
 		}

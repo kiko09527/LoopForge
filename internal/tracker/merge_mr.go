@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
 )
 
 // ErrNoOpenMR reports that no open MR exists for the requested source branch.
@@ -26,6 +27,9 @@ func (s *Service) MergeSourceBranchMR(project, sourceBranch string) (string, err
 // only merges an already-open MR for the source (no create). Same source and
 // target is a no-op.
 func (s *Service) EnsureAndMergeBranchMR(project, sourceBranch, targetBranch, title, description string) (string, error) {
+	if err := gitwork.CheckBranchWrite(targetBranch); err != nil {
+		return "", err
+	}
 	if strings.HasPrefix(project, "github:") {
 		return s.githubMergeBranch(project, sourceBranch, targetBranch, title, description)
 	}
@@ -111,6 +115,24 @@ func (s *Service) findOpenBranchMR(client *MCPClient, project, sourceBranch, tar
 		return 0, 0, false, fmt.Errorf("search MR for %s: %w", sourceBranch, err)
 	}
 	globalID, iid, found = parseGongfengOpenMR(raw, targetBranch)
+	if found {
+		var actual string
+		visitGongfengMRPayload(raw, func(items []gongfengListedMR) bool {
+			for _, item := range items {
+				if item.ID == globalID && item.IID == iid {
+					actual = item.TargetBranch
+					return true
+				}
+			}
+			return false
+		})
+		if strings.TrimSpace(actual) == "" {
+			return 0, 0, false, errors.New("无法确认合并目标，禁止合并")
+		}
+		if err := gitwork.CheckBranchWrite(actual); err != nil {
+			return 0, 0, false, err
+		}
+	}
 	return globalID, iid, found, nil
 }
 

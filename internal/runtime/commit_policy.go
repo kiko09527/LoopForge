@@ -14,7 +14,7 @@ func gitPolicyConfig(workspace, guestPath, ticket string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for name, script := range map[string]string{"prepare-commit-msg": prepareSubject, "commit-msg": checkSubject, "pre-push": checkPush} {
+	for name, script := range map[string]string{"prepare-commit-msg": prepareSubject, "commit-msg": checkSubject, "pre-push": checkPush, "reference-transaction": protectMasterRef} {
 		if err := writeManagedFile(workspace, filepath.Join(dir, name), []byte(script), 0700); err != nil {
 			return "", err
 		}
@@ -22,8 +22,35 @@ func gitPolicyConfig(workspace, guestPath, ticket string) (string, error) {
 	return fmt.Sprintf("[core]\n\thooksPath = %s\n[loopforge]\n\tticket = %s\n", strconv.Quote(guestPath), gitwork.Ticket(ticket)), nil
 }
 
+// Allow initial local materialization by git clone, but never advance,
+// rename or delete an existing master ref.
+const protectMasterRef = `#!/bin/sh
+set -eu
+[ "$1" = prepared ] || exit 0
+while read -r old new ref; do
+  case "$ref" in
+    refs/heads/master)
+      if [ "$old" = "$new" ] && [ -n "$(printf %s "$new" | tr -d 0)" ]; then continue; fi
+      case "$old" in
+        *[!0]*) ;;
+        *) if ! git rev-parse --verify -q HEAD >/dev/null &&
+              ! git show-ref --verify --quiet refs/heads/master &&
+              [ "$(git rev-parse --verify -q refs/remotes/origin/master || true)" = "$new" ]; then
+             continue
+           fi;;
+      esac
+      echo "master 为只读分支，禁止创建、修改或删除" >&2
+      exit 1;;
+  esac
+done
+`
+
 const prepareSubject = `#!/bin/sh
 set -eu
+if [ "$(git symbolic-ref -q HEAD || true)" = refs/heads/master ]; then
+  echo "master 为只读分支，请先创建开发分支" >&2
+  exit 1
+fi
 export LC_ALL=C
 ticket() {
   printf '%s\n' "$1" | awk 'match(toupper($0), /(^|[^A-Z0-9])KHJZ-[0-9][0-9][0-9][0-9][0-9][0-9]([^0-9]|$)/) {
@@ -59,6 +86,10 @@ sed -n '1p' "$1" | LC_ALL=C grep -Eq '^KHJZ-[0-9]{6}:[^[:space:]:]' || {
 const checkPush = `#!/bin/sh
 set -eu
 while read -r localref localsha remoteref remotesha; do
+  if [ "$remoteref" = refs/heads/master ]; then
+    echo "平台禁止创建、修改或删除远端 master" >&2
+    exit 1
+  fi
   case "$localsha" in *[!0]*) ;; *) continue;; esac
   case "$remoteref" in refs/heads/*) ;; *) continue;; esac
   set -- "$localsha"

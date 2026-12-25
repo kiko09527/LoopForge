@@ -32,10 +32,16 @@ func (e *Engine) PushConversationWorkspace(ctx context.Context, runID string, re
 	if WorkspaceRunID(run) != run.ID {
 		return nil, fmt.Errorf("子 LOOP 共享父任务工作区，请从父任务提交")
 	}
+	if err := gitwork.CheckBranchWrite(sharedTarget); err != nil {
+		return nil, err
+	}
 	var repositories []domain.RepositoryContext
 	for _, rc := range run.RepositoryContexts() {
 		if rc.ReadOnly || strings.TrimSpace(rc.CloneURL) == "" || strings.TrimSpace(rc.WorkBranch) == "" {
 			continue
+		}
+		if err := gitwork.CheckBranchWrite(rc.WorkBranch); err != nil {
+			return nil, err
 		}
 		repositories = append(repositories, rc)
 	}

@@ -67,8 +67,8 @@ func CommitMessage(title, branch, message string) (string, error) {
 // Push checks every outgoing commit, even when an agent already created it.
 // Remote tracking refs exclude previously published history.
 func Push(ctx context.Context, dir string, args ...string) (string, error) {
-	if len(args) == 0 {
-		return "", ErrCommitSubject
+	if err := checkPush(args); err != nil {
+		return "", err
 	}
 	ref, _, _ := strings.Cut(args[len(args)-1], ":")
 	if ref == "" || strings.HasPrefix(ref, "-") {
