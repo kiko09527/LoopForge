@@ -66,7 +66,7 @@ func syncTaskWorkBranches(ctx context.Context, workspace string, inv *domain.Run
 		if rel := safeRunnerRepoDir(repo.Dir); rel != "" {
 			dir = filepath.Join(workspace, rel)
 		}
-		repoCtx := repositoryGitContext(ctx, repo)
+		repoCtx := gitwork.WithTicket(repositoryGitContext(ctx, repo), inv.GitTicket)
 		// A continued branch must still exist remotely even when nothing changed.
 		if push && !repo.RequireExistingWorkBranch && !gitwork.HasWork(repoCtx, dir, repo.Ref) {
 			continue

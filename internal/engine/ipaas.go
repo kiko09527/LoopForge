@@ -87,18 +87,13 @@ func (e *Engine) deployIssue(ctx context.Context, r domain.Run, wf domain.Workfl
 	if err := checkDeployGraph(wf, node.ID); err != nil {
 		return "", err
 	}
-	upstream := false
 	for _, edge := range wf.Edges {
 		if edge.Target == node.ID {
 			nr := r.Nodes[edge.Source]
 			if nr == nil || nr.Status != "succeeded" {
 				return "", errors.New("部署前必须完成所有上游检查")
 			}
-			upstream = true
 		}
-	}
-	if !upstream {
-		return "", errors.New("请将自动化部署连接在开发、评审和构建检查之后")
 	}
 	project, ok := e.repo.Project(ec.ProjectID)
 	if !ok || !project.HasMember(ec.ResponsibleUserID) {
@@ -139,7 +134,7 @@ func (e *Engine) deployIssue(ctx context.Context, r domain.Run, wf domain.Workfl
 			}
 		}
 	}
-	ctx = gitwork.WithWorkspaceCheckoutRoot(ctx, root)
+	ctx = gitwork.WithTicket(gitwork.WithWorkspaceCheckoutRoot(ctx, root), issue.Title)
 	var changed []domain.RepositoryContext
 	var skipped []string
 	for _, rc := range r.RepositoryContexts() {
@@ -179,7 +174,7 @@ func (e *Engine) deployIssue(ctx context.Context, r domain.Run, wf domain.Workfl
 			return "", ctx.Err()
 		}
 		dir := repositoryWorkspacePath(root, rc)
-		sha, err := gitwork.PushForDeployment(withRepositoryGit(ctx, rc), dir, rc.CloneURL, rc.WorkBranch, "LoopForge: "+issue.ID, rc.RequireExistingWorkBranch)
+		sha, err := gitwork.PushForDeployment(withRepositoryGit(ctx, rc), dir, rc.CloneURL, rc.WorkBranch, "更新 "+names[rc.CloneURL]+" · "+issue.ID, rc.RequireExistingWorkBranch)
 		if err != nil {
 			return report, fmt.Errorf("%s: %w", rc.Name, err)
 		}
@@ -209,6 +204,16 @@ func (e *Engine) deployIssue(ctx context.Context, r domain.Run, wf domain.Workfl
 }
 
 func checkDeployGraph(wf domain.WorkflowDefinition, id string) error {
+	hasSource := false
+	for _, edge := range wf.Edges {
+		if edge.Target == id {
+			hasSource = true
+			break
+		}
+	}
+	if !hasSource {
+		return errors.New("请将自动化部署连接在开发、评审和构建检查之后")
+	}
 	related := map[string]bool{id: true}
 	for _, forward := range []bool{true, false} {
 		seen := map[string]bool{id: true}

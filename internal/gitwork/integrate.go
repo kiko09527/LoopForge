@@ -48,7 +48,10 @@ func MergeLatestIntegration(ctx context.Context, w, work, integrate, label strin
 	if err := FetchBranchHistory(ctx, w, integrate); err != nil {
 		return nil, err
 	}
-	mergeMsg := labelled("LoopForge: merge latest "+integrate, label)
+	mergeMsg, err := commitSubject(ctx, work, labelled("LoopForge: merge latest "+integrate, label))
+	if err != nil {
+		return nil, err
+	}
 	if _, err := C(ctx, w, "merge", "--no-edit", "-m", mergeMsg, "origin/"+integrate); err != nil {
 		if _, mergeHeadErr := C(ctx, w, "rev-parse", "--verify", "MERGE_HEAD"); mergeHeadErr != nil {
 			return nil, err
@@ -93,7 +96,11 @@ func MergeLatestRemoteBranch(ctx context.Context, w, branch string) ([]string, e
 	if err := FetchBranchHistory(ctx, w, branch); err != nil {
 		return nil, err
 	}
-	mergeMsg := "LoopForge: merge latest " + branch
+	current, _ := C(ctx, w, "branch", "--show-current")
+	mergeMsg, err := commitSubject(ctx, current, "LoopForge: merge latest "+branch)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := C(ctx, w, "merge", "--no-edit", "-m", mergeMsg, "origin/"+branch); err != nil {
 		if _, mergeHeadErr := C(ctx, w, "rev-parse", "--verify", "MERGE_HEAD"); mergeHeadErr != nil {
 			return nil, err
@@ -173,6 +180,11 @@ func CommitStaged(ctx context.Context, w, msg string) error {
 	if _, err := C(ctx, w, "diff", "--cached", "--quiet"); err == nil {
 		return nil
 	}
-	_, err := C(ctx, w, "commit", "-m", msg, "--quiet")
+	branch, _ := C(ctx, w, "branch", "--show-current")
+	msg, err := commitSubject(ctx, branch, msg)
+	if err != nil {
+		return err
+	}
+	_, err = C(ctx, w, "commit", "-m", msg, "--quiet")
 	return err
 }

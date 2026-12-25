@@ -197,6 +197,11 @@ func validateWithStore(st *repo.Store, wf domain.WorkflowDefinition) error {
 	ids := make(map[string]bool, len(wf.Nodes))
 	for _, n := range wf.Nodes {
 		ids[n.ID] = true
+		if strings.TrimSpace(n.Script) == deployScript {
+			if err := checkDeployGraph(wf, n.ID); err != nil {
+				return err
+			}
+		}
 		if err := validateNode(wf.ID, n); err != nil {
 			return err
 		}

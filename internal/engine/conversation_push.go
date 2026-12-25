@@ -48,6 +48,9 @@ func (e *Engine) PushConversationWorkspace(ctx context.Context, runID string, re
 			return nil, fmt.Errorf("%s: %w", rc.Name, gitwork.ErrSSHKeyRequired)
 		}
 	}
+	if issue, ok := e.repo.Issue(run.ExecutionContext.IssueID); ok && issue.ProjectID == run.ExecutionContext.ProjectID {
+		ctx = gitwork.WithTicket(ctx, issue.Title)
+	}
 	message = strings.TrimSpace(message)
 	if message == "" {
 		message = "LoopForge: " + strings.TrimSpace(run.Input)
@@ -127,6 +130,7 @@ func (e *Engine) pushConversationOnRunner(ctx context.Context, runnerID string, 
 		return nil, fmt.Errorf("执行机器 %s 的 runner 版本是 %s，还不支持直推共享分支（需要 %s 及以上）；请先升级 runner，或改用 MR 提交", runnerID, strings.TrimSpace(runner.RunnerVersion), domain.RunnerVersionSharedPush)
 	}
 	invocation := &domain.RunnerInvocation{RunID: run.ID, NodeID: conversationPushNode}
+	invocation.GitTicket = gitwork.ContextTicket(ctx)
 	bindRunnerRepositories(invocation, run, gitUserName, gitUserEmail)
 	invocation.GitHTTPUserID = requesterID
 	invocation.Repository = nil

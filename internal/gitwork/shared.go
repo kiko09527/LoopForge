@@ -2,6 +2,7 @@ package gitwork
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -56,7 +57,10 @@ func MergeWorkIntoSharedBranch(ctx context.Context, workspace, workBranch, targe
 	defer func() {
 		_, _ = C(context.Background(), workspace, "worktree", "remove", "--force", tmp)
 	}()
-	message := fmt.Sprintf("Merge branch '%s' into %s", workBranch, targetBranch)
+	message, err := commitSubject(ctx, workBranch, fmt.Sprintf("Merge branch '%s' into %s", workBranch, targetBranch))
+	if err != nil {
+		return "", nil, err
+	}
 	if out, err := C(ctx, tmp, "merge", "--no-ff", "--no-edit", "-m", message, workBranch); err != nil {
 		conflicts := UnmergedFiles(ctx, tmp)
 		_, _ = C(ctx, tmp, "merge", "--abort")
@@ -91,8 +95,11 @@ func MergeWorkIntoSharedBranch(ctx context.Context, workspace, workBranch, targe
 			case <-time.After(time.Duration(attempt) * 2 * time.Second):
 			}
 		}
-		if _, pushErr = C(ctx, tmp, pushArgs...); pushErr == nil {
+		if _, pushErr = Push(ctx, tmp, pushArgs[1:]...); pushErr == nil {
 			break
+		}
+		if errors.Is(pushErr, ErrCommitSubject) {
+			return "", nil, pushErr
 		}
 		lowered := strings.ToLower(pushErr.Error())
 		if IsNonFastForward(pushErr) || strings.Contains(lowered, "stale info") || strings.Contains(lowered, "remote rejected") {

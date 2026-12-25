@@ -29,7 +29,7 @@ func deploymentConfig(n domain.WorkflowNode) (domain.DeploymentSettings, []domai
 	if n.Deployment != nil {
 		c = *n.Deployment
 	}
-	if n.Type != "script" || strings.TrimSpace(n.Script) != deployScript || n.OnFailure == "reject" {
+	if n.Type != "script" || strings.TrimSpace(n.Script) != deployScript || n.RejectTo != "" || (n.OnFailure != "" && n.OnFailure != "fail") {
 		return c, nil, errors.New("部署节点必须使用内置部署服务，失败停止")
 	}
 	if c.IntervalSeconds < 5 || c.IntervalSeconds > 300 || c.TimeoutMinutes < 1 || c.TimeoutMinutes > 60 || c.IntervalSeconds > 60*c.TimeoutMinutes {

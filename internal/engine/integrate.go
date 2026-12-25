@@ -24,7 +24,7 @@ func publishIntegrateBranch(ctx context.Context, w, b string) error {
 	if _, err := gitC(ctx, w, "checkout", "-B", b); err != nil {
 		return err
 	}
-	_, err := gitC(ctx, w, "push", "-u", "origin", b)
+	_, err := gitwork.Push(ctx, w, "-u", "origin", b)
 	return err
 }
 func ensureGitIdentity(ctx context.Context, w string) { gitwork.EnsureIdentity(ctx, w) }
@@ -102,7 +102,7 @@ func (e *Engine) integrateScheduledRun(id string) (bool, error) {
 			workspace := repositoryWorkspacePath(env.Workspace(), rc)
 			conflicts, err = integrateLocally(ctx, r, workspace, rc)
 			pushDirect = func() error {
-				_, err := gitC(ctx, workspace, "push", "origin", "HEAD:refs/heads/"+b)
+				_, err := gitwork.Push(ctx, workspace, "origin", "HEAD:refs/heads/"+b)
 				return err
 			}
 		}
@@ -149,7 +149,7 @@ func integrateLocally(ctx context.Context, r domain.Run, workspace string, rc do
 	if err != nil || len(conflicts) > 0 {
 		return conflicts, err
 	}
-	if _, err := gitC(ctx, workspace, "push", "origin", rc.WorkBranch); err != nil {
+	if _, err := gitwork.Push(ctx, workspace, "origin", rc.WorkBranch); err != nil {
 		return nil, fmt.Errorf("push work branch %s: %w", rc.WorkBranch, err)
 	}
 	return nil, nil

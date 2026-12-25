@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
 	"agentflow/internal/locale"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
@@ -179,7 +180,7 @@ func alignIntegrateBaseline(ctx context.Context, repository domain.RepositoryCon
 		_, _ = gitC(ctx, dir, "merge", "--abort")
 		return &AlignConflictError{Integrate: work.IntegrateBranch, Default: work.DefaultBranch, Files: conflicts, Blocks: blocks}
 	}
-	if _, err := gitC(ctx, dir, "push", "origin", "HEAD:refs/heads/"+work.IntegrateBranch); err != nil {
+	if _, err := gitwork.Push(ctx, dir, "origin", "HEAD:refs/heads/"+work.IntegrateBranch); err != nil {
 		return fmt.Errorf("push aligned integration branch %s: %w", work.IntegrateBranch, err)
 	}
 	return nil

@@ -79,7 +79,13 @@ func TestDeploymentGraph(t *testing.T) {
 	if err := checkDeployGraph(wf, "deploy"); err != nil {
 		t.Fatal(err)
 	}
-	r := domain.Run{Nodes: map[string]*domain.NodeRun{"deploy": {Status: "failed"}, "test": {Status: "pending"}}}
+	r := domain.Run{Nodes: map[string]*domain.NodeRun{"a": {Status: "succeeded"}, "b": {Status: "running"}, "deploy": {Status: "failed"}, "test": {Status: "pending"}}}
+	for _, status := range []string{"running", "pending", "failed", "succeeded"} {
+		r.Nodes["b"].Status = status
+		if ready, _, _ := nodeReadiness(wf, r, wf.Nodes[2]); ready != (status == "succeeded") {
+			t.Fatal("upstream status", status, ready)
+		}
+	}
 	if ready, _, _ := nodeReadiness(wf, r, wf.Nodes[3]); ready {
 		t.Fatal("failed deployment released tests")
 	}
@@ -110,6 +116,7 @@ func TestDeploymentIssueEndToEnd(t *testing.T) {
 	testGit(t, dir, "config", "user.email", "test@example.com")
 	testGit(t, dir, "commit", "--allow-empty", "-m", "initial")
 	testGit(t, dir, "remote", "add", "origin", remote)
+	testGit(t, dir, "push", "origin", "master")
 	testGit(t, dir, "checkout", "-b", "feature/example")
 	check(gitwork.RecordBaseline(dir, "master"))
 	check(os.WriteFile(filepath.Join(dir, "file"), []byte("content"), 0600))
@@ -120,7 +127,7 @@ func TestDeploymentIssueEndToEnd(t *testing.T) {
 	check(st.PutUser(domain.User{ID: 801, LoginName: "release-test"}))
 	check(st.PutProject(domain.Project{ID: "example", Key: "EXAMPLE", Name: "Example", OwnerID: 801}))
 	check(st.PutRepository(domain.Repository{ID: "demo", ProjectID: "example", Name: "demo", CloneURL: remote, DefaultBranch: "master"}))
-	check(st.PutIssue(domain.Issue{ID: "issue", ProjectID: "example", Title: "demo", Status: "in_progress", RepositoryID: "demo"}))
+	check(st.PutIssue(domain.Issue{ID: "issue", ProjectID: "example", Title: "KHJZ-654321 示例需求", Status: "in_progress", RepositoryID: "demo"}))
 	socket := filepath.Join(root, "s")
 	t.Setenv("LOOPFORGE_DEPLOY_SOCKET", socket)
 	l, err := net.Listen("unix", socket)
@@ -148,12 +155,41 @@ func TestDeploymentIssueEndToEnd(t *testing.T) {
 	defer cancel()
 	n.Deployment = &domain.DeploymentSettings{IntervalSeconds: 23, TimeoutMinutes: 1}
 	outputs := newReportedOutputs(nil)
+	r.Nodes["check"].Status = "failed"
+	if _, err := e.deployIssue(ctx, r, wf, n, root, 1, newReportedOutputs(nil), func(string) {}); err == nil || !strings.Contains(err.Error(), "上游") {
+		t.Fatal("failed upstream accepted", err)
+	}
+	r.Nodes["check"].Status = "succeeded"
 	out, err := e.deployIssue(ctx, r, wf, n, root, 1, outputs, func(string) {})
 	check(err)
 	if !strings.Contains(out, "pipeline ok") || len(st.Comments("issue")) != 1 {
 		t.Fatal(out)
 	}
+	if subject := testGit(t, remote, "log", "-1", "--format=%s", "feature/example"); !strings.HasPrefix(subject, "KHJZ-654321:") {
+		t.Fatal(subject)
+	}
 	request := <-requests
+	_, n.ArtifactOutputs, err = deploymentConfig(n)
+	check(err)
+	downstream := domain.WorkflowNode{ID: "test", Type: "script", Script: "true"}
+	wf.Nodes = []domain.WorkflowNode{wf.Nodes[0], n, downstream}
+	wf.Edges = append(wf.Edges, domain.WorkflowEdge{Source: n.ID, Target: downstream.ID, When: "success"})
+	r.Nodes[n.ID] = &domain.NodeRun{NodeID: n.ID, Status: "succeeded", Attempt: 1}
+	r.Nodes[downstream.ID] = &domain.NodeRun{NodeID: downstream.ID, Status: "pending"}
+	check(validateArtifactOutputs(outputs, r, n))
+	r.Artifacts, err = collectArtifactsMode(outputs, r, n, out, false)
+	check(err)
+	_, selected, _ := selectArtifactInputs(wf, downstream, r)
+	found := map[string]bool{}
+	for _, v := range selected {
+		found[v.Name] = true
+	}
+	if !found["deploy-plan"] || !found["deploy-result"] || !found["deploy-report"] {
+		t.Fatal(found)
+	}
+	if ready, _, _ := nodeReadiness(wf, r, downstream); !ready {
+		t.Fatal("tests blocked after success")
+	}
 	for _, path := range []string{"deploy/plan.json", "deploy/result.json", "deploy/report.md"} {
 		data, err := outputs.readFile(path)
 		check(err)

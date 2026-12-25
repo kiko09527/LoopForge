@@ -616,6 +616,9 @@ func (h *assistantHandlers) bindWorkspaceGit(ctx context.Context, s *AgentToolSe
 	if s.User.ID <= 0 || h.repo == nil {
 		return command, credentials
 	}
+	if issue, ok := h.repo.Issue(s.IssueID); ok && issue.ProjectID == s.ProjectID {
+		credentials.GitTicket = gitwork.Ticket(issue.Title)
+	}
 	credentials.GitSSHHostKeys = h.repo.GitSSHKeysByHost(s.User.ID)
 	hosts := h.repo.GitHTTPWorkspaceHosts(s.User.ID)
 	if len(hosts) > 0 && s.ExecutionRunnerID != "" {

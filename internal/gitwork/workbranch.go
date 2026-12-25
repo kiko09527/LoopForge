@@ -141,7 +141,11 @@ func pushWorkBranch(ctx context.Context, workspace, branch, message string, requ
 		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
 			return "", err
 		}
-		args := withFallbackIdentity(ctx, workspace, []string{"commit", "--no-verify", "-q", "-m", message})
+		formatted, formatErr := commitSubject(ctx, branch, message)
+		if formatErr != nil {
+			return "", formatErr
+		}
+		args := withFallbackIdentity(ctx, workspace, []string{"commit", "-q", "-m", formatted})
 		if _, err := C(ctx, workspace, args...); err != nil {
 			return "", fmt.Errorf("commit work branch: %w", err)
 		}
@@ -172,8 +176,11 @@ func pushWorkBranch(ctx context.Context, workspace, branch, message string, requ
 			case <-time.After(time.Duration(attempt) * 2 * time.Second):
 			}
 		}
-		if _, pushErr = C(ctx, workspace, pushArgs...); pushErr == nil {
+		if _, pushErr = Push(ctx, workspace, pushArgs[1:]...); pushErr == nil {
 			break
+		}
+		if errors.Is(pushErr, ErrCommitSubject) {
+			return "", pushErr
 		}
 		message := strings.ToLower(pushErr.Error())
 		if IsNonFastForward(pushErr) || (requireExisting && (strings.Contains(message, "stale info") || strings.Contains(message, "remote rejected"))) {

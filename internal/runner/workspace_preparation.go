@@ -185,6 +185,7 @@ func (d *Daemon) workspaceExecutionSandbox(ctx context.Context, sb runtime.Sandb
 	if inv != nil {
 		credentials.GitHTTPCredentials = inv.GitHTTPCredentials
 		credentials.GitSSHKeys = inv.GitSSHKeys
+		credentials.GitTicket = inv.GitTicket
 		credentials.GitUserName = inv.GitUserName
 		credentials.GitUserEmail = inv.GitUserEmail
 		servers := inv.MCPCallServers
@@ -266,6 +267,7 @@ func (d *Daemon) openBusyGroupTerminal(ctx context.Context, root, scope string, 
 	}
 	credentials := runtime.RunCredentials{}
 	if inv := request.PreparationInvocation; inv != nil {
+		credentials.GitTicket = inv.GitTicket
 		credentials.GitUserName = inv.GitUserName
 		credentials.GitUserEmail = inv.GitUserEmail
 	}

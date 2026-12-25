@@ -68,7 +68,7 @@ func TestPushConversationWorkspaceCommitsAndPushesWorkBranch(t *testing.T) {
 	if got := testGit(t, remote, "rev-parse", "refs/heads/feature/direct"); got != heads[0].Head {
 		t.Fatalf("remote %s != pushed %s", got, heads[0].Head)
 	}
-	if msg := testGit(t, remote, "log", "-1", "--format=%s|%an", "feature/direct"); msg != "fix: 改文案|alice" {
+	if msg := testGit(t, remote, "log", "-1", "--format=%s|%an", "feature/direct"); !strings.HasPrefix(msg, "KHJZ-") || !strings.HasSuffix(msg, ":fix: 改文案|alice") {
 		t.Fatalf("commit = %q", msg)
 	}
 	again, err := e.PushConversationWorkspace(context.Background(), run.ID, 0, "alice", "alice@example.com", "noop", "")

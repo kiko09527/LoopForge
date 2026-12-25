@@ -383,7 +383,11 @@ func seedEmptyRepository(ctx context.Context, workspace, remote, defaultBranch, 
 		}
 	}
 	ensureGitIdentity(ctx, workspace)
-	if _, err := gitC(ctx, workspace, "commit", "-q", "--allow-empty", "-m", "Initialize repository"); err != nil {
+	initMessage, err := gitwork.CommitMessage("", first, "Initialize repository")
+	if err != nil {
+		return true, err
+	}
+	if _, err := gitC(ctx, workspace, "commit", "-q", "--allow-empty", "-m", initMessage); err != nil {
 		return true, fmt.Errorf("initialize empty repository: %w", err)
 	}
 	branches := []string{first}
@@ -394,7 +398,7 @@ func seedEmptyRepository(ctx context.Context, workspace, remote, defaultBranch, 
 		branches = append(branches, baseBranch)
 	}
 	for _, branch := range branches {
-		if _, err := gitC(ctx, workspace, "push", "-u", "origin", branch); err != nil {
+		if _, err := gitwork.Push(ctx, workspace, "-u", "origin", branch); err != nil {
 			return true, fmt.Errorf("publish %s to the empty repository: %w", branch, err)
 		}
 	}

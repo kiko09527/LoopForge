@@ -69,11 +69,11 @@ func integrateTaskRepositories(ctx context.Context, workspace string, inv *domai
 			if _, err := gitwork.PushExistingWorkBranch(repoCtx, dir, work, "LoopForge: integration"); err != nil {
 				return results, fmt.Errorf("%s: push existing work branch %s: %w", repo.Name, work, err)
 			}
-		} else if _, err := gitwork.C(repoCtx, dir, "push", "origin", work); err != nil {
+		} else if _, err := gitwork.Push(repoCtx, dir, "origin", work); err != nil {
 			return results, fmt.Errorf("%s: push work branch %s: %w", repo.Name, work, err)
 		}
 		if repo.PushIntegrate {
-			if _, err := gitwork.C(repoCtx, dir, "push", "origin", "HEAD:refs/heads/"+integrate); err != nil {
+			if _, err := gitwork.Push(repoCtx, dir, "origin", "HEAD:refs/heads/"+integrate); err != nil {
 				return results, fmt.Errorf("%s: push integration branch %s: %w", repo.Name, integrate, err)
 			}
 			result.PushedIntegrate = true

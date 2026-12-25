@@ -565,7 +565,7 @@ func setupIntegrateRepo(t *testing.T) (work, remote string) {
 		t.Fatal(err)
 	}
 	testGit(t, work, "add", ".")
-	testGit(t, work, "commit", "-m", "issue work plus sop report")
+	testGit(t, work, "commit", "-m", "KHJZ-123456:issue work plus sop report")
 	return work, remote
 }
 

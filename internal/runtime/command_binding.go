@@ -335,13 +335,16 @@ func bindWorkspaceGitEnvironment(ctx context.Context, sandbox Sandbox, workspace
 	}
 	// The requester's identity is the lowest-precedence (system) default, so
 	// the agent can still set its own with git config --global or --local.
-	if identity := workspaceGitIdentity(credentials.GitUserName, credentials.GitUserEmail); identity != "" {
-		if err := writeManagedFile(workspace, filepath.Join(runtimeHost, "gitconfig-system"), []byte(identity), 0o600); err != nil {
-			return fmt.Errorf("write git identity: %w", err)
-		}
-		environment["GIT_CONFIG_SYSTEM"] = runtimePath("gitconfig-system")
-		environment["GIT_CONFIG_NOSYSTEM"] = "0"
+	policy, err := gitPolicyConfig(workspace, runtimePath("commit-hooks"), credentials.GitTicket)
+	if err != nil {
+		return err
 	}
+	identity := workspaceGitIdentity(credentials.GitUserName, credentials.GitUserEmail) + policy
+	if err := writeManagedFile(workspace, filepath.Join(runtimeHost, "gitconfig-system"), []byte(identity), 0o600); err != nil {
+		return fmt.Errorf("write git identity: %w", err)
+	}
+	environment["GIT_CONFIG_SYSTEM"] = runtimePath("gitconfig-system")
+	environment["GIT_CONFIG_NOSYSTEM"] = "0"
 	// gh and glab keep logins of a previous speaker in their config
 	// directories; each turn starts with empty ones.
 	for key, dir := range map[string]string{"GH_CONFIG_DIR": "gh-config", "GLAB_CONFIG_DIR": "glab-config"} {

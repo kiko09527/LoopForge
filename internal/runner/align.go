@@ -61,7 +61,7 @@ func alignBaseline(ctx context.Context, dir string, inv *domain.RunnerInvocation
 		_, _ = gitwork.C(repoCtx, dir, "merge", "--abort")
 		return domain.RunnerAlignResult{Conflicts: conflicts, Blocks: blocks}, nil
 	}
-	if _, err := gitwork.C(repoCtx, dir, "push", "origin", "HEAD:refs/heads/"+integrate); err != nil {
+	if _, err := gitwork.Push(repoCtx, dir, "origin", "HEAD:refs/heads/"+integrate); err != nil {
 		return domain.RunnerAlignResult{}, fmt.Errorf("push aligned integration branch %s: %w", integrate, err)
 	}
 	head, _ := gitwork.RevParse(repoCtx, dir, "HEAD")

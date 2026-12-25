@@ -30,7 +30,7 @@ func TestMergeWorkIntoSharedBranchPushesMergeCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	workBranchGit(t, checkout, "add", "feature.txt")
-	workBranchGit(t, checkout, "commit", "-qm", "work commit")
+	workBranchGit(t, checkout, "commit", "-qm", "KHJZ-123456:work commit")
 	workHead := workBranchGit(t, checkout, "rev-parse", "HEAD")
 	base := workBranchGit(t, remote, "rev-parse", "refs/heads/preview")
 
@@ -47,7 +47,7 @@ func TestMergeWorkIntoSharedBranchPushesMergeCommit(t *testing.T) {
 	if got := workBranchGit(t, remote, "rev-parse", "refs/heads/preview"); got != head {
 		t.Fatalf("remote preview=%s want %s", got, head)
 	}
-	if subject := workBranchGit(t, remote, "log", "-1", "--format=%s", "preview"); subject != "Merge branch 'feature/existing' into preview" {
+	if subject := workBranchGit(t, remote, "log", "-1", "--format=%s", "preview"); !validSubject.MatchString(subject) || !strings.HasSuffix(subject, ":Merge branch 'feature/existing' into preview") {
 		t.Fatalf("merge subject = %q", subject)
 	}
 	parents := strings.Fields(workBranchGit(t, remote, "log", "-1", "--format=%P", "preview"))

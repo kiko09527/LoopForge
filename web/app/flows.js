@@ -338,10 +338,42 @@ function sopDeclaredArtifacts(wf){
 }
 const IPAAS_SCRIPT='loopforge:ipaas-deploy:v1';
 function isDeploymentNode(n){return n.type==='script'&&n.script?.trim()===IPAAS_SCRIPT}
+function deploymentPrompt(seconds=20,minutes=12){
+  return `你是一名专业的自动化部署工程师。
+
+【执行目标】
+负责将当前需求已完成开发的工程部署到测试环境。
+
+【执行规则】
+1. 从当前需求和上游节点获取涉及的工程。
+2. 自动识别各工程的开发分支和提交号。
+3. 仅部署存在实际代码变更的工程。
+4. 确认代码已成功推送至远程仓库。
+5. Git 工程名称与 iPaaS 服务名称一致。
+6. 自动获取应用 ID 和锁定分支。
+7. 所有工程一次性并行部署。
+8. 禁止部署 master、main 主分支。
+9. 每隔 ${seconds} 秒查询部署结果。
+10. 超过 ${minutes} 分钟仍未成功，标记为失败。
+11. 禁止重复部署已经成功的相同版本。
+
+【异常处理】
+1. 自动分析部署失败原因。
+2. 区分代码问题、构建问题、环境问题和权限问题。
+3. 给出具体修复建议。
+4. 未经确认不得擅自重复发布。
+
+【输出要求】
+生成部署报告，包含工程名称、部署分支、提交号、流水线 ID、部署状态、耗时、日志地址、失败原因及修复建议。`;
+}
 function deploymentDefaults(){
-  return {intervalSeconds:20,timeoutMinutes:12,services:'',reportOnly:false,analyzeFailure:false,
-    agentId:'ipaas-release-engineer',skillId:'ipaas-deploy',
-    prompt:'逐个工程归纳发布结果，列出失败或未确认的流水线编号、最后状态与耗时。区分超时和查询异常，说明还需要哪些日志。不要自动重发。'};
+  return {intervalSeconds:20,timeoutMinutes:12,services:'',reportOnly:false,analyzeFailure:true,
+    agentId:'ipaas-release-engineer',skillId:'ipaas-deploy',prompt:deploymentPrompt()};
+}
+function deploymentValues(n){
+  const c={...deploymentDefaults(),analyzeFailure:false,...n.deployment};
+  if(!n.deployment?.prompt||c.prompt==='逐个工程归纳发布结果，列出失败或未确认的流水线编号、最后状态与耗时。区分超时和查询异常，说明还需要哪些日志。不要自动重发。')c.prompt=deploymentPrompt(c.intervalSeconds,c.timeoutMinutes);
+  return c;
 }
 function deploymentContracts(){
   return ['plan','result','report','error'].map((key,i)=>({
@@ -359,7 +391,7 @@ function deploymentWarning(n){
   return '';
 }
 function deploymentPane(n){
-  const c={...deploymentDefaults(),...n.deployment};
+  const c=deploymentValues(n);
   const contracts=n.artifactOutputs?.length?n.artifactOutputs:deploymentContracts();
   const field=(title,body)=>`<div class="fd-field"><label>${title}</label>${body}</div>`;
   const number=(key,min,max)=>`<input class="input" type="number" step="1" min="${min}" max="${max}" data-deploy="${key}" value="${escapeHTML(String(c[key]))}">`;
@@ -370,16 +402,18 @@ function deploymentPane(n){
     return select(key,opts);
   };
   const skills=(state.data.skills||[]).filter(x=>x.shared||x.projectId===state.workflow.projectId);
-  return `<p class="prop-hint">测试环境 · 同名服务并行发布。请先汇合开发、评审和构建节点。自动推送需求开发分支，只发布有变更的可写工程。</p>
+  return `<p class="prop-hint">测试环境 · 同名服务并行发布。请先汇合开发、评审和构建节点，再把成功出口连到测试节点。失败后停止，核对流水线后可手动重跑。自动推送需求开发分支，只发布有变更的可写工程。</p>
     <div class="fd-row2">${field('轮询间隔（秒）',number('intervalSeconds',5,300))}${field('超时时间（分钟）',number('timeoutMinutes',1,60))}</div>
     <p class="prop-hint">间隔 5–300 秒，超时 1–60 分钟。每条流水线单独计时，截止时再查一次。状态 4 为成功，超时停止下游测试，不取消远端任务。</p>
     <p role="alert" id="deployWarning">${escapeHTML(deploymentWarning(n))}</p>
     ${field('工程范围（留空包含全部变更工程）',`<input class="input" data-deploy="services" placeholder="例如 fund,ump" value="${escapeHTML(c.services)}">`)}
     ${field('报告位置',select('reportOnly',[[false,'运行记录和需求评论'],[true,'仅运行记录']]))}
     ${field('失败处理',select('analyzeFailure',[[false,'停止并报告'],[true,'停止并由共享模型分析原因']]))}
+    ${field('部署提示词',`<textarea class="input" rows="12" style="height:16rem;resize:vertical" maxlength="3000" data-deploy="prompt">${escapeHTML(c.prompt)}</textarea>`)}
+    <button type="button" class="fd-btn ghost sm" id="deployPromptReset">恢复默认提示词</button>
+    <p class="prop-hint">启用失败分析后，模型按提示词给出排查建议。实际发布规则和时间以节点配置为准。自定义提示词不会自动改写。</p>
     ${flowFold('deployAI','失败分析设置',c.analyzeFailure?'已开启':'未开启',
       field('角色',asset('agentId',workflowAgents()))+field('Skill',asset('skillId',skills))+
-      field('补充提示词',`<textarea class="input" rows="5" maxlength="3000" data-deploy="prompt">${escapeHTML(c.prompt)}</textarea>`)+
       '<p class="prop-hint">启用后，角色、技能说明、提示词及流水线状态会发给共享模型。模型无发布权限，不改变结果。</p>')}
     ${flowFold('deployFiles','产物路径','4 项',contracts.map((a,i)=>field(['发布计划','结构化结果','部署报告','失败报告'][i],`<input class="input" data-deploy-path="${i}" value="${escapeHTML(a.path)}">`)).join(''))}
     <p class="prop-hint">服务器脚本由管理员在部署服务的 IPAAS_CLIENT 中指定。重跑跳过相同版本的成功记录，查询异常时续查原流水线。</p>
@@ -391,15 +425,25 @@ function bindDeployment(host,n){
       if(flowReadOnly())return;
       const key=el.dataset.deploy;
       flowHistory.record({merge:n.id+':deploy:'+(key||el.dataset.deployPath)});
-      n.deployment={...deploymentDefaults(),...n.deployment};
+      n.deployment=deploymentValues(n);
+      const c=n.deployment,auto=c.prompt===deploymentPrompt(c.intervalSeconds,c.timeoutMinutes);
       if(!n.artifactOutputs?.length)n.artifactOutputs=deploymentContracts();
       if(!key)n.artifactOutputs[Number(el.dataset.deployPath)].path=el.value;
       else n.deployment[key]=el.type==='number'?Number(el.value):typeof deploymentDefaults()[key]==='boolean'?el.value==='true':el.value;
+      if(auto&&(key==='intervalSeconds'||key==='timeoutMinutes')){
+        c.prompt=deploymentPrompt(c.intervalSeconds,c.timeoutMinutes);
+        host.querySelector('[data-deploy="prompt"]').value=c.prompt;
+      }
       host.querySelector('#deployWarning').textContent=deploymentWarning(n);
       dirty();renderCanvas();
       if(key==='analyzeFailure')renderProperties();
     };
   });
+  host.querySelector('#deployPromptReset').onclick=()=>{
+    if(flowReadOnly())return;
+    const el=host.querySelector('[data-deploy="prompt"]'),c=deploymentValues(n);
+    el.value=deploymentPrompt(c.intervalSeconds,c.timeoutMinutes);el.oninput();
+  };
   host.querySelector('#deployReset').onclick=()=>{
     if(flowReadOnly())return;
     flowHistory.record();n.deployment=deploymentDefaults();n.artifactOutputs=deploymentContracts();
@@ -645,7 +689,7 @@ function flowNodeHTML(n,run,ro){
   const title=state.renamingNode===n.id?`<input class="fd-rename" value="${escapeHTML(n.name)}" maxlength="120" aria-label="重命名步骤">`:escapeHTML(n.name);
   const cls=['flow-node','fd-node','t-'+kind,state.selectedNode===n.id?'sel':'',state.connectFrom===n.id?'connecting':'',status?'s-'+status:'',kind==='preview'?'preview-build':''].filter(Boolean).join(' ');
   const tags=m.tags.map(t=>`<span class="fd-tag${t.warn?' warn':''}${t.mono?' mono':''}" title="${escapeHTML(t.text)}">${escapeHTML(t.text)}</span>`).join('');
-  const outs=`<div class="fd-out ok">成功<span class="fd-port out" data-outlet="success" title="拖到下一步"></span></div>`+(kind==='preview'?'':`<div class="fd-out rj">失败打回<span class="fd-port out" data-outlet="reject" title="拖到失败时要打回的步骤"></span></div>`);
+  const outs=`<div class="fd-out ok">成功<span class="fd-port out" data-outlet="success" title="拖到下一步"></span></div>`+(kind==='preview'||isDeploymentNode(n)?'':`<div class="fd-out rj">失败打回<span class="fd-port out" data-outlet="reject" title="拖到失败时要打回的步骤"></span></div>`);
   return `<div class="${cls}" data-id="${escapeHTML(n.id)}" style="left:${n.position.x}px;top:${n.position.y}px;--tint:${flowNodeTint(n)}"><span class="fd-port in" title="连到这里"></span><div class="fd-nh"><span class="fd-tile">${tile}</span><div class="fd-nt"><div class="node-title">${title}</div><div class="node-subtitle">${escapeHTML(m.subtitle)}</div></div>${status?`<span class="fd-status s-${escapeHTML(status)}">${statusText(status)||escapeHTML(status)}</span>`:''}${ro?'':`<button type="button" class="fd-more" data-node-menu aria-label="更多操作">${flowPalette.icon('more')}</button>`}</div><div class="fd-nbody">${tags}</div><div class="fd-outs">${outs}</div></div>`;
 }
 function renderCanvas(){
@@ -740,6 +784,12 @@ function flowDiagnostics(){
   items.push({level:!starts.length?'error':starts.length===1?'ok':'warn',title:lfT('流程入口','Workflow entry'),detail:entryDetail});
   const autoSandbox=state.workflow.autoSelectSandbox,sandboxID=state.workflow.sandboxProfileId;
   items.push({level:autoSandbox||state.data.sandboxes?.some(s=>s.id===sandboxID)?'ok':'error',title:'运行沙箱',detail:autoSandbox?'运行时按项目和任务选择沙箱':sandboxID?`整条流程使用 ${sandboxID}`:'尚未选择运行沙箱'});
+  for(const node of nodes.filter(isDeploymentNode)){
+    const upstream=incoming.get(node.id),downstream=edges.filter(edge=>edge.source===node.id).length;
+    const separate=nodes.filter(other=>other.id!==node.id&&!flowReaches(other.id,node.id)&&!flowReaches(node.id,other.id));
+    const detail=!upstream?'请先连接开发、评审或构建节点':separate.length?'请将并行分支接入部署前或部署后：'+separate.map(workflowStepLabel).join('、'):!downstream?'部署后流程结束。如需测试，请连接成功出口。':`等待 ${upstream} 个上游节点全部成功，部署成功后放行 ${downstream} 个下游节点`;
+    items.push({level:!upstream||separate.length?'error':downstream?'ok':'warn',title:workflowStepLabel(node),nodeId:node.id,detail});
+  }
   for(const gate of nodes.filter(node=>node.type==='approval')){
     const connected=edges.some(edge=>edge.target===gate.id||edge.source===gate.id);
     items.push({level:connected?'ok':'warn',title:workflowStepLabel(gate),nodeId:gate.id,connections:flowGateConnections(gate,nodes,edges),
@@ -794,6 +844,7 @@ function flowRejectTargetOK(nodeId,targetId){return !!targetId&&targetId!==nodeI
 function flowRejectTargets(n){return (state.workflow?.nodes||[]).filter(x=>flowRejectTargetOK(n.id,x.id))}
 function flowConnectCheck(src,tgt,outlet){
   if(!tgt||tgt.id===src.id)return {ok:false,why:outlet==='reject'?'不能打回到自己':'不能连到自己'};
+  if(outlet==='reject'&&isDeploymentNode(src))return {ok:false,why:'部署失败后停止，请核对流水线再重跑'};
   if(outlet==='reject')return isPreviewBuildNode(src.id)?{ok:false,why:'预览构建节点没有失败出口'}:flowRejectTargetOK(src.id,tgt.id)?{ok:true}:{ok:false,why:'失败只能打回到上游节点'};
   if(state.workflow.edges.some(e=>e.source===src.id&&e.target===tgt.id))return {ok:false,why:'依赖已经存在'};
   if(flowReaches(tgt.id,src.id))return {ok:false,why:'会形成循环依赖；返工请用「失败打回」'};
@@ -860,6 +911,7 @@ function setRejectTo(nodeId,targetId){
   const wf=state.workflow,n=wf?.nodes.find(x=>x.id===nodeId);
   if(!n)return false;
   targetId=targetId||'';
+  if(targetId&&isDeploymentNode(n)){toast('部署失败后停止，请核对流水线再重跑');return false}
   if(targetId&&isPreviewBuildNode(nodeId)){toast('预览构建节点没有失败出口');return false}
   if(targetId===nodeId){toast('不能打回到自己');return false}
   if(targetId&&!wf.nodes.some(x=>x.id===targetId))return false;
@@ -1767,6 +1819,7 @@ async function saveWorkflow(){
       workflow.preview.model=model;
     }
   }
+  for(const node of state.workflow.nodes.filter(isDeploymentNode))node.deployment=deploymentValues(node);
   const arranged=typeof arrangeBeforeCommit==='function'&&arrangeBeforeCommit();
   try{const saved=await api('/api/workflows',{method:'PUT',body:JSON.stringify(state.workflow)});state.workflow=clone(saved);const i=state.data.workflows.findIndex(w=>w.id===saved.id);if(i>=0)state.data.workflows[i]=clone(saved);else state.data.workflows.unshift(clone(saved));markWorkflowClean();renderWorkflowMeta();renderSOPCatalog();renderCanvas();renderProperties();toast('LOOP 草稿已保存');return saved}catch(e){if(arranged&&typeof dirty==='function')dirty();if(e.message.includes('revision conflict')){if(state.workflow?.id)void syncWorkflowFromServer(state.workflow.id,{applyIfClean:false});toast('保存冲突：其他人已更新该 LOOP，请重新选择后合并')}else toast(e.message);throw e}}
 function sopSandboxChoices(){

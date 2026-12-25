@@ -2,6 +2,7 @@ package gitwork
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -45,6 +46,9 @@ func PushForDeployment(ctx context.Context, dir, remote, branch, message string,
 		push = PushExistingWorkBranch
 	}
 	if _, err := push(ctx, dir, branch, message); err != nil {
+		if errors.Is(err, ErrCommitSubject) {
+			return "", err
+		}
 		return "", fmt.Errorf("提交或推送失败，请核对分支与 Git 权限")
 	}
 	sha, ok := RevParse(ctx, dir, "HEAD")

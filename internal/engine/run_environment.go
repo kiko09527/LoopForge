@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"agentflow/internal/domain"
+	"agentflow/internal/gitwork"
 	"agentflow/internal/repo"
 	"agentflow/internal/runtime"
 )
@@ -261,6 +262,9 @@ func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
 	credentials.Extra = runtime.ExtraRunCredentials(userID)
 	credentials.GitSSHKeys = e.repo.GitSSHKeysForRemotes(userID, sshRepositoryURLs(run.RepositoryContexts()))
 	identity := e.resolveGitIdentityForRun(run, credentials.GitHTTPCredentials)
+	if issue, ok := e.repo.Issue(run.ExecutionContext.IssueID); ok && issue.ProjectID == run.ExecutionContext.ProjectID {
+		credentials.GitTicket = gitwork.Ticket(issue.Title)
+	}
 	credentials.GitUserName = identity.name
 	credentials.GitUserEmail = identity.email
 	scriptAssets, _, _ := runtime.PrepareMCPServers(e.resolveRunScriptMCPAssets(run), runtime.MCPTarget{
