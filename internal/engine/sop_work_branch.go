@@ -2,8 +2,11 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"math/big"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +30,9 @@ type SOPWorkBranchRequest struct {
 }
 
 func (e *Engine) assignSOPWorkBranches(ctx context.Context, ec domain.TelemetryContext, repositories []domain.RepositoryContext, input string, now time.Time, candidates []autoAssignCandidate) error {
+	if ec.ProjectID != "" && !ec.IsEvolutionReplay() {
+		return e.assignProjectBranches(ctx, ec, repositories)
+	}
 	issueID := strings.TrimSpace(ec.IssueID)
 	getIssue := sync.OnceValues(func() (domain.Issue, bool) {
 		if issueID == "" {
@@ -168,4 +174,53 @@ func (e *Engine) generateSOPWorkBranch(ctx context.Context, request SOPWorkBranc
 		request.Feedback = invalid.Error()
 	}
 	return "", invalid
+}
+
+// Project runs take precedence over legacy per-repository naming settings.
+func (e *Engine) assignProjectBranches(ctx context.Context, ec domain.TelemetryContext, repos []domain.RepositoryContext) error {
+	var login string
+	for i := range repos {
+		r := &repos[i]
+		if r.ReadOnly {
+			r.WorkBranch = ""
+			continue
+		}
+		if r.AlignOnly || r.RequireExistingWorkBranch || (ec.ParentRunID != "" && r.WorkBranch != "") {
+			continue
+		}
+		if login == "" {
+			user, ok := e.repo.User(ec.ResponsibleUserID)
+			if !ok || user.LoginName == "" {
+				return errors.New("无法获取负责人登录名，不能创建分支")
+			}
+			login = user.LoginName
+		}
+		name := r.Name
+		if remote := strings.TrimSpace(r.CloneURL); remote != "" {
+			name = strings.TrimSuffix(path.Base(remote), ".git")
+		} else if name == "" {
+			name = r.RepositoryID
+		}
+		prefix := "Feature-" + name + "-" + login + "-" + ec.ProjectID
+		if name == "" || strings.Contains(prefix, "/") || !domain.ValidNewWorkBranchName(prefix+"1000") || len(prefix) > 251 {
+			return fmt.Errorf("工程 %q 的工程名、登录名或项目 ID 无法组成合法分支名", name)
+		}
+		for attempt := 0; ; attempt++ {
+			n, err := rand.Int(rand.Reader, big.NewInt(9000))
+			if err != nil {
+				return err
+			}
+			branch := fmt.Sprintf("%s%d", prefix, 1000+n.Int64())
+			if err := e.checkSOPWorkBranchCollision(ctx, ec.ResponsibleUserID, *r, branch); err != nil {
+				if attempt < 4 && errors.Is(err, gitwork.ErrWorkBranchExists) {
+					continue
+				}
+				return err
+			}
+			r.WorkBranch = branch
+			r.CreateNewWorkBranch = true
+			break
+		}
+	}
+	return nil
 }

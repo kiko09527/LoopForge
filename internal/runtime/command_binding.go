@@ -335,7 +335,7 @@ func bindWorkspaceGitEnvironment(ctx context.Context, sandbox Sandbox, workspace
 	}
 	// The requester's identity is the lowest-precedence (system) default, so
 	// the agent can still set its own with git config --global or --local.
-	policy, err := gitPolicyConfig(workspace, runtimePath("commit-hooks"), credentials.GitTicket)
+	policy, err := gitPolicyConfig(workspace, runtimePath("commit-hooks"), credentials)
 	if err != nil {
 		return err
 	}

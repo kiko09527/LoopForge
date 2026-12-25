@@ -321,7 +321,7 @@ func TestAutoAssignFreezesGeneratedWorkBranchAndSkipsOlderRunners(t *testing.T) 
 	f.fixed("holder", compatible.ID)
 
 	repository := domain.Repository{
-		ID: "auto-branch", ProjectID: f.ec.ProjectID, Name: "Auto branch", DefaultBranch: "main", LocalPath: t.TempDir(),
+		ID: "auto-branch", ProjectID: f.ec.ProjectID, Name: "auto-branch", DefaultBranch: "main", LocalPath: t.TempDir(),
 		WorkBranchNaming: &domain.WorkBranchNaming{Mode: domain.WorkBranchNamingAI, ExecutorID: "codex", Model: "branch-model"},
 	}
 	if err := f.s.PutRepository(repository); err != nil {
@@ -342,13 +342,13 @@ func TestAutoAssignFreezesGeneratedWorkBranchAndSkipsOlderRunners(t *testing.T) 
 		t.Fatal(err)
 	}
 	if run.Status != "queued" || run.ExecutionContext.ExecutionRunnerID != "" ||
-		run.Repository.WorkBranch != "topic/approved-branch" || !run.Repository.CreateNewWorkBranch {
+		!strings.HasPrefix(run.Repository.WorkBranch, "Feature-auto-branch-demo-owner-auto-project") || !run.Repository.CreateNewWorkBranch {
 		t.Fatalf("expected an unbound run with its generated branch: %+v", run)
 	}
 	f.release("holder")
 	f.e.promoteQueuedRuns()
 	bound := f.state(run.ID, "running")
-	if bound.ExecutionContext.ExecutionRunnerID != compatible.ID || bound.Repository != run.Repository || calls != 1 {
+	if bound.ExecutionContext.ExecutionRunnerID != compatible.ID || bound.Repository != run.Repository || calls != 0 {
 		t.Fatalf("promotion changed the selected branch or ran on an incompatible machine: runner=%s repo=%+v calls=%d",
 			bound.ExecutionContext.ExecutionRunnerID, bound.Repository, calls)
 	}

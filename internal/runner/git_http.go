@@ -11,7 +11,7 @@ func invocationGitCredentials(inv *domain.RunnerInvocation) runtime.RunCredentia
 	if inv == nil {
 		return runtime.RunCredentials{}
 	}
-	return runtime.RunCredentials{GitTicket: inv.GitTicket, GitHTTPCredentials: inv.GitHTTPCredentials, GitUserName: inv.GitUserName, GitUserEmail: inv.GitUserEmail}
+	return runtime.RunCredentials{GitBranchOwner: inv.GitBranchOwner, GitBranchProject: inv.GitBranchProject, GitTicket: inv.GitTicket, GitHTTPCredentials: inv.GitHTTPCredentials, GitUserName: inv.GitUserName, GitUserEmail: inv.GitUserEmail}
 }
 
 func invocationGitHTTPContext(ctx context.Context, inv *domain.RunnerInvocation) context.Context {

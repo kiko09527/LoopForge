@@ -1,32 +1,87 @@
 package runtime
 
 import (
+	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
 	"fmt"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // Scope hooks to Git commands in the managed sandbox. No changes to the
 // developer's global Git configuration or to files tracked by the project.
-func gitPolicyConfig(workspace, guestPath, ticket string) (string, error) {
+func gitPolicyConfig(workspace, guestPath string, credentials RunCredentials) (string, error) {
 	dir, err := EnsureControlDirectory(workspace, "runtime", "commit-hooks")
 	if err != nil {
 		return "", err
 	}
-	for name, script := range map[string]string{"prepare-commit-msg": prepareSubject, "commit-msg": checkSubject, "pre-push": checkPush, "reference-transaction": protectMasterRef} {
+	for name, script := range map[string]string{"lf-branch": branchCommand, "prepare-commit-msg": prepareSubject, "commit-msg": checkSubject, "pre-push": checkPush, "reference-transaction": protectMasterRef} {
 		if err := writeManagedFile(workspace, filepath.Join(dir, name), []byte(script), 0700); err != nil {
 			return "", err
 		}
 	}
-	return fmt.Sprintf("[core]\n\thooksPath = %s\n[loopforge]\n\tticket = %s\n", strconv.Quote(guestPath), gitwork.Ticket(ticket)), nil
+	config := fmt.Sprintf("[core]\n\thooksPath = %s\n[loopforge]\n\tticket = %s\n", strconv.Quote(guestPath), gitwork.Ticket(credentials.GitTicket))
+	if project := credentials.GitBranchProject; project != "" {
+		owner := credentials.GitBranchOwner
+		scope := "-" + owner + "-" + project
+		if owner == "" || strings.Contains(scope, "/") || !domain.ValidNewWorkBranchName("Feature-x"+scope+"1000") {
+			return "", fmt.Errorf("缺少合法的项目 ID 或用户登录名")
+		}
+		config += fmt.Sprintf("\tscope = %s\n[alias]\n\tlf-branch = %s\n", strconv.Quote(scope), strconv.Quote("!sh \"$(git config --system core.hooksPath)/lf-branch\""))
+	}
+	return config, nil
 }
+
+const branchPolicy = `
+scope=$(git config --system --get loopforge.scope || true)
+prefix() {
+  url=$1
+  url=${url%/}
+  repo=${url##*/}
+  repo=${repo##*:}
+  repo=${repo%.git}
+  [ -n "$repo" ] && [ -n "$scope" ] || { echo "需要工程远端地址和项目用户身份" >&2; exit 1; }
+  stem="Feature-$repo$scope"
+  git check-ref-format --branch "${stem}1000" >/dev/null
+}
+check_name() {
+  case "$1" in
+    "refs/heads/$stem"[1-9][0-9][0-9][0-9]) return;;
+  esac
+  echo "新分支必须为 $stem 加四位数字，请使用 git lf-branch" >&2
+  exit 1
+}
+`
+
+const branchCommand = `#!/bin/sh
+set -eu
+` + branchPolicy + `
+prefix "$(git remote get-url origin)"
+[ "$#" -le 1 ] || exit 1
+base=$(git rev-parse --verify --end-of-options "${1:-HEAD}^{commit}")
+attempt=0
+while [ "$attempt" -lt 10 ]; do
+  attempt=$((attempt+1))
+  num=$(od -An -N2 -tu2 /dev/urandom | tr -d ' ')
+  [ "$num" -lt 63000 ] || continue
+  branch="$stem$((1000+num%9000))"
+  git show-ref --verify --quiet "refs/heads/$branch" && continue
+  git show-ref --verify --quiet "refs/remotes/origin/$branch" && continue
+  git checkout -b "$branch" "$base"
+  echo "$branch"
+  exit 0
+done
+echo "未能分配新分支，请稍后重试" >&2
+exit 1
+`
 
 // Allow initial local materialization by git clone, but never advance,
 // rename or delete an existing master ref.
 const protectMasterRef = `#!/bin/sh
 set -eu
 [ "$1" = prepared ] || exit 0
+` + branchPolicy + `
 while read -r old new ref; do
   case "$ref" in
     refs/heads/master)
@@ -41,6 +96,14 @@ while read -r old new ref; do
       esac
       echo "master 为只读分支，禁止创建、修改或删除" >&2
       exit 1;;
+    refs/heads/*)
+      [ -n "$scope" ] || continue
+      case "$new" in *[!0]*) ;; *) continue;; esac
+      git show-ref --verify --quiet "$ref" && continue
+      tracking="refs/remotes/origin/${ref#refs/heads/}"
+      if [ "$(git rev-parse --verify -q "$tracking" || true)" = "$new" ]; then continue; fi
+      prefix "$(git remote get-url origin)"
+      check_name "$ref";;
   esac
 done
 `
@@ -85,6 +148,8 @@ sed -n '1p' "$1" | LC_ALL=C grep -Eq '^KHJZ-[0-9]{6}:[^[:space:]:]' || {
 
 const checkPush = `#!/bin/sh
 set -eu
+` + branchPolicy + `
+target=$2
 while read -r localref localsha remoteref remotesha; do
   if [ "$remoteref" = refs/heads/master ]; then
     echo "平台禁止创建、修改或删除远端 master" >&2
@@ -92,6 +157,10 @@ while read -r localref localsha remoteref remotesha; do
   fi
   case "$localsha" in *[!0]*) ;; *) continue;; esac
   case "$remoteref" in refs/heads/*) ;; *) continue;; esac
+  case "$remotesha" in
+    *[!0]*) ;;
+    *) if [ -n "$scope" ]; then prefix "$target"; check_name "$remoteref"; fi;;
+  esac
   set -- "$localsha"
   if git cat-file -e "$remotesha^{commit}" 2>/dev/null; then set -- "$@" "^$remotesha"; fi
   subjects=$(git log --no-show-signature --format='%H %s' "$@" --not --remotes --)

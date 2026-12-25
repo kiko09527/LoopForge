@@ -822,9 +822,11 @@ type RunnerInvocation struct {
 	MCPCallServers []MCPServerDefinition `json:"mcpCallServers,omitempty"`
 	// GitUserName and GitUserEmail are the frozen requirement owner's commit
 	// identity. The runner applies them to each checkout with --local scope.
-	GitTicket    string `json:"gitTicket,omitempty"`
-	GitUserName  string `json:"gitUserName,omitempty"`
-	GitUserEmail string `json:"gitUserEmail,omitempty"`
+	GitBranchOwner   string `json:"gitBranchOwner,omitempty"`
+	GitBranchProject string `json:"gitBranchProject,omitempty"`
+	GitTicket        string `json:"gitTicket,omitempty"`
+	GitUserName      string `json:"gitUserName,omitempty"`
+	GitUserEmail     string `json:"gitUserEmail,omitempty"`
 	// Repository makes the runner machine check out the run's code base into
 	// the task workspace, so the sandbox and workspace live on that machine.
 	// Legacy single-repository field; Repositories is authoritative when set.

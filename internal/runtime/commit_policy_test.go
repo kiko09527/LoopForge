@@ -96,3 +96,47 @@ func TestMasterReadOnlyWorkspace(t *testing.T) {
 	run(clone, true, "branch", "temporary")
 	run(clone, true, "branch", "-D", "temporary")
 }
+
+func TestProjectBranchWorkspaceGit(t *testing.T) {
+	dir := t.TempDir()
+	remote := filepath.Join(t.TempDir(), "fund.git")
+	env := map[string]string{}
+	run := func(ok bool, args ...string) string {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull)
+		for k, v := range env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != ok {
+			t.Fatalf("%v: %s %v", args, out, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	run(true, "init", "--bare", remote)
+	// The simulated remote must not inherit the client's system hooks.
+	run(true, "--git-dir="+remote, "config", "core.hooksPath", t.TempDir())
+	run(true, "init", "-b", "legacy")
+	run(true, "remote", "add", "origin", remote)
+	run(true, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "base")
+	run(true, "push", "-u", "origin", "legacy")
+	if err := bindWorkspaceGitEnvironment(context.Background(), nil, dir, env, RunCredentials{GitBranchOwner: "ddzhao", GitBranchProject: "MPROJ", GitUserName: "Test", GitUserEmail: "test@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"manual", "Feature-fund-other-MPROJ1234", "Feature-ump-ddzhao-MPROJ1234", "Feature-fund-ddzhao-MPROJ12345", "Feature-fund-ddzhao-X1234", "master"} {
+		run(false, "branch", bad)
+		run(false, "push", "origin", "HEAD:refs/heads/"+bad)
+	}
+	run(true, "lf-branch", "legacy")
+	branch := run(true, "branch", "--show-current")
+	if !regexp.MustCompile("^Feature-fund-ddzhao-MPROJ[1-9][0-9]{3}$").MatchString(branch) {
+		t.Fatal(branch)
+	}
+	run(true, "commit", "--allow-empty", "-m", "test")
+	run(true, "push", "origin", branch)
+	run(true, "checkout", "legacy")
+	run(true, "commit", "--allow-empty", "-m", "update")
+	run(true, "push", "origin", "legacy")
+}

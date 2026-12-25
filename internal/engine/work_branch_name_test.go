@@ -2,15 +2,15 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"agentflow/internal/domain"
-	"agentflow/internal/gitwork"
+
 	"agentflow/internal/repo"
 )
 
@@ -31,9 +31,9 @@ func gitBranchName(name string) bool {
 	return exec.Command("git", "check-ref-format", "refs/heads/"+name).Run() == nil
 }
 
-func TestSOPWorkBranchNamingRetriesAnExistingRemoteName(t *testing.T) {
+func TestSOPWorkBranchNamingOverridesManualAndAI(t *testing.T) {
 	const taken = "aicb/payment-timeout-retry"
-	const available = "aicb/retry-payment-timeouts"
+
 	source := t.TempDir()
 	testGit(t, source, "init", "-b", "main")
 	testGit(t, source, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "base")
@@ -58,42 +58,20 @@ func TestSOPWorkBranchNamingRetriesAnExistingRemoteName(t *testing.T) {
 	if err := store.PutWorkflow(wf); err != nil {
 		t.Fatal(err)
 	}
-	for _, retry := range []string{available, taken} {
-		t.Run(retry, func(t *testing.T) {
-			calls := 0
-			e.GenerateSOPWorkBranch = func(_ context.Context, request SOPWorkBranchRequest) (string, error) {
-				calls++
-				if calls == 1 {
-					return taken, nil
-				}
-				if request.Prompt != repository.WorkBranchNaming.Prompt || !strings.Contains(request.Feedback, taken) {
-					t.Fatalf("retry did not receive the collision and original naming requirements: %+v", request)
-				}
-				return retry, nil
-			}
-			r, err := e.StartWithRepositoriesContext(wf.ID, "Add retry for payment timeouts", []domain.RepositoryContext{
-				{RepositoryID: repository.ID, Name: repository.Name, CloneURL: remote, BaseBranch: repository.DefaultBranch},
-			}, domain.TelemetryContext{ProjectID: repository.ProjectID, ResponsibleUserID: 1})
-			if calls != 2 {
-				t.Fatalf("generator called %d times, want 2", calls)
-			}
-			if retry == taken {
-				if !errors.Is(err, gitwork.ErrWorkBranchExists) || r.ID != "" {
-					t.Fatalf("repeated collision created run %q with error %v", r.ID, err)
-				}
-				return
-			}
-			if err != nil || r.Repository.WorkBranch != available || !r.Repository.CreateNewWorkBranch {
-				t.Fatalf("wanted a snapshot of the available branch, got %+v, %v", r.Repository, err)
-			}
-			workspace := t.TempDir()
-			if err := prepareRepository(context.Background(), workspace, r.Repository); err != nil {
-				t.Fatal(err)
-			}
-			if branch := testGit(t, workspace, "branch", "--show-current"); branch != available {
-				t.Fatalf("checked out branch %q, want %q", branch, available)
-			}
-		})
+	e.GenerateSOPWorkBranch = func(context.Context, SOPWorkBranchRequest) (string, error) {
+		t.Fatal("legacy generator invoked")
+		return "", nil
+	}
+	r, err := e.StartWithRepositoriesContext(wf.ID, "test", []domain.RepositoryContext{{RepositoryID: repository.ID, Name: repository.Name, CloneURL: remote, BaseBranch: "main", WorkBranch: "manual", CreateNewWorkBranch: true}}, domain.TelemetryContext{ProjectID: repository.ProjectID, ResponsibleUserID: 1})
+	if err != nil || !regexp.MustCompile(`^Feature-origin-demo-owner-platform[1-9][0-9]{3}$`).MatchString(r.Repository.WorkBranch) || !r.Repository.CreateNewWorkBranch {
+		t.Fatalf("%+v %v", r.Repository, err)
+	}
+	workspace := t.TempDir()
+	if err := prepareRepository(context.Background(), workspace, r.Repository); err != nil {
+		t.Fatal(err)
+	}
+	if branch := testGit(t, workspace, "branch", "--show-current"); branch != r.Repository.WorkBranch {
+		t.Fatal(branch)
 	}
 	if head := testGit(t, remote, "rev-parse", "refs/heads/"+taken); head != oldHead {
 		t.Fatalf("existing branch head changed from %q to %q", oldHead, head)
@@ -128,9 +106,9 @@ func TestSOPWorkBranchNamingStartsLeaseAfterGeneration(t *testing.T) {
 	if err := store.PutWorkflow(workflow); err != nil {
 		t.Fatal(err)
 	}
-	var namedAt time.Time
+	namedAt := time.Now().UTC()
 	e.GenerateSOPWorkBranch = func(context.Context, SOPWorkBranchRequest) (string, error) {
-		namedAt = time.Now().UTC()
+		t.Fatal("legacy AI naming invoked")
 		return "test-branch", nil
 	}
 	run, err := e.StartWithRepositoriesContext(workflow.ID, "Test", []domain.RepositoryContext{
@@ -141,5 +119,26 @@ func TestSOPWorkBranchNamingStartsLeaseAfterGeneration(t *testing.T) {
 	}
 	if namedAt.IsZero() || run.CreatedAt.Before(namedAt) || run.LeaseUntil.Before(namedAt.Add(e.leaseTTL)) {
 		t.Fatalf("branch named at %v, run created at %v and leased until %v", namedAt, run.CreatedAt, run.LeaseUntil)
+	}
+}
+
+func TestProjectWorkBranches(t *testing.T) {
+	e, _ := retryEngine(t)
+	repos := []domain.RepositoryContext{{Name: "fund"}, {Name: "member-python"}, {Name: "legacy", RequireExistingWorkBranch: true, WorkBranch: "old"}, {Name: "docs", ReadOnly: true}}
+	ec := domain.TelemetryContext{ProjectID: "MPROJ", ResponsibleUserID: 1}
+	if err := e.assignProjectBranches(context.Background(), ec, repos); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range repos[:2] {
+		if !regexp.MustCompile("^Feature-" + r.Name + "-demo-owner-MPROJ[1-9][0-9]{3}$").MatchString(r.WorkBranch) {
+			t.Fatal(r)
+		}
+	}
+	if repos[2].WorkBranch != "old" || repos[3].WorkBranch != "" {
+		t.Fatal(repos)
+	}
+	ec.ResponsibleUserID = 0
+	if e.assignProjectBranches(context.Background(), ec, repos) == nil {
+		t.Fatal("missing user")
 	}
 }

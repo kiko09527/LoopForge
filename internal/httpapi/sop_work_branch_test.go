@@ -3,8 +3,8 @@ package httpapi
 import (
 	"context"
 	"net/http"
-	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -34,30 +34,6 @@ func TestSOPWorkBranchNamingAcrossRepositories(t *testing.T) {
 		t.Fatal("test requires a different personal default CLI")
 	}
 	root := t.TempDir()
-	bin := filepath.Join(root, "codebuddy")
-	const generator = `#!/bin/sh
-for arg in "$@"; do
-  if [ "${previous:-}" = --model ]; then model=$arg; fi
-  previous=$arg
-  input=$arg
-done
-[ "${model:-}" = hy4std ] || exit 5
-if [ "$input" = -- ]; then input=$(cat); fi
-case "$input" in
-  *branch-model-fixture-key*|*github.com*|*localhost*|*continued-repo*) exit 2 ;;
-  *ai-repo*'payment timeout'*'use the dev namespace'*) ;;
-  *) exit 3 ;;
-esac
-case "$input" in
-  *'"feedback":'*) name=dev/payment-timeout-1234 ;;
-  *) name=main ;;
-esac
-printf '{"type":"result","result":"{\\"branch\\":\\"%s\\"}"}\n' "$name"
-`
-	if err := os.WriteFile(bin, []byte(generator), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("AGENTFLOW_CODEBUDDY_BIN", bin)
 	e := engine.New(store, runtime.NewManager(filepath.Join(root, "workspaces")))
 	e.ConfigureExecution("api-only", "test", 30*time.Second, false)
 	api := New(store, e, nil, "", "")
@@ -116,14 +92,11 @@ printf '{"type":"result","result":"{\\"branch\\":\\"%s\\"}"}\n' "$name"
 	for _, repository := range run.Repositories {
 		byID[repository.RepositoryID] = repository
 	}
-	plain := byID["plain-repo"].WorkBranch
-	if !strings.HasPrefix(plain, "requirement-1234-") ||
-		byID["prefix-repo"].WorkBranch != "bugfix/"+plain ||
-		byID["legacy-repo"].WorkBranch != "feature/"+plain {
-		t.Fatalf("prefix generation did not use the repository's configuration: %+v", byID)
-	}
-	if got := byID["ai-repo"]; got.WorkBranch != "dev/payment-timeout-1234" || !got.CreateNewWorkBranch {
-		t.Fatalf("AI candidate was not validated and frozen: %+v", got)
+	for _, id := range []string{"plain-repo", "legacy-repo", "prefix-repo", "ai-repo"} {
+		r := byID[id]
+		if !regexp.MustCompile("^Feature-"+id+"-demo-owner-platform[1-9][0-9]{3}$").MatchString(r.WorkBranch) || !r.CreateNewWorkBranch {
+			t.Fatalf("wrong project branch: %+v", r)
+		}
 	}
 	if got := byID["continued-repo"]; got.WorkBranch != "users/existing" || !got.RequireExistingWorkBranch {
 		t.Fatalf("selected existing branch was replaced: %+v", got)

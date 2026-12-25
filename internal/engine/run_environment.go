@@ -248,6 +248,8 @@ func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
 		CodeBuddy: resolveCodeBuddyCredential(e.repo, userID),
 	}
 	if user, ok := e.repo.User(userID); ok {
+		credentials.GitBranchOwner = user.LoginName
+		credentials.GitBranchProject = run.ExecutionContext.ProjectID
 		credentials.Codex = runtime.ProviderCredential{APIKey: user.CodexAPIKey, BaseURL: user.CodexBaseURL, Models: user.CodexModels}
 		credentials.ClaudeCode = runtime.ProviderCredential{APIKey: user.ClaudeCodeAPIKey, BaseURL: user.ClaudeCodeBaseURL}
 		user = e.repo.FlashRelay.WithFlash(user, run.ExecutionContext.ExecutionRunnerID, true)

@@ -287,6 +287,8 @@ func (e *Engine) dispatchRunnerTask(ctx context.Context, runnerID string, run do
 			}
 		}
 	}
+	invocation.GitBranchOwner = sb.credentialSnapshot().GitBranchOwner
+	invocation.GitBranchProject = sb.credentialSnapshot().GitBranchProject
 	invocation.GitTicket = sb.credentialSnapshot().GitTicket
 	bindRunnerRepositories(invocation, run, sb.credentialSnapshot().GitUserName, sb.credentialSnapshot().GitUserEmail)
 	if nr := run.Nodes[node.ID]; domain.IsPreviewBuildNode(node.ID) && nr != nil {
@@ -490,6 +492,8 @@ func (e *Engine) dispatchRunnerScript(ctx context.Context, runnerID string, run 
 	}
 	invocation := &domain.RunnerInvocation{
 		RunID: run.ID, NodeID: nodeID, Artifacts: artifacts, ArtifactDirectory: artifactDirectory, Assets: assets, MCPCallServers: assets.MCPServers, HumanContext: run.HumanContext}
+	invocation.GitBranchOwner = sb.credentialSnapshot().GitBranchOwner
+	invocation.GitBranchProject = sb.credentialSnapshot().GitBranchProject
 	invocation.GitTicket = sb.credentialSnapshot().GitTicket
 	bindRunnerRepositories(invocation, run, gitUserName, gitUserEmail)
 	reported := sb.reportedOutputs(nodeID)

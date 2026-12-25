@@ -105,6 +105,8 @@ func sandboxTerminalCommandBound(ctx context.Context, sandbox Sandbox, command C
 	managed, isManaged := sandbox.(*managedSandbox)
 	if isManaged {
 		managed.credentialsMu.RLock()
+		credentials.GitBranchOwner = managed.credentials.GitBranchOwner
+		credentials.GitBranchProject = managed.credentials.GitBranchProject
 		credentials.GitUserName = managed.credentials.GitUserName
 		credentials.GitUserEmail = managed.credentials.GitUserEmail
 		managed.credentialsMu.RUnlock()

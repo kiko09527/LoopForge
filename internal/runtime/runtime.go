@@ -74,6 +74,8 @@ type RunCredentials struct {
 	// GitHTTPCredentials travels only on authenticated execution dispatches.
 	// LOOP commands fetch a matching, exposed credential from an ephemeral relay.
 	GitHTTPCredentials map[string]domain.GitHTTPExecutionCredential `json:",omitempty"`
+	GitBranchOwner     string                                       `json:"gitBranchOwner,omitempty"`
+	GitBranchProject   string                                       `json:"gitBranchProject,omitempty"`
 	GitTicket          string                                       `json:",omitempty"`
 	GitUserName        string
 	GitUserEmail       string
