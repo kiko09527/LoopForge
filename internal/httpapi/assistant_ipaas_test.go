@@ -93,7 +93,7 @@ func TestIPaaSChat(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	r = chat("first", "帮我给 demo 创建分支", "auto")
-	if !strings.Contains(r.Message, "Feature-demo-") || len(h.repo.ProjectIssues("workbench")) != 1 {
+	if !strings.Contains(r.Message, "Feature-demo-user-workbenchR1") || len(h.repo.ProjectIssues("workbench")) != 1 {
 		t.Fatalf("%+v", r)
 	}
 	if again := chat("first", "创建分支", "auto"); again.Message != r.Message {
@@ -112,7 +112,7 @@ func TestIPaaSChat(t *testing.T) {
 		}
 	}
 	r = chat("second", "给 demo 创建分支", "auto")
-	if !strings.Contains(r.Message, "当日分支名已被其他需求占用") || len(h.repo.ProjectIssues("workbench")) != 2 {
+	if !strings.Contains(r.Message, "Feature-demo-user-workbenchR2") || len(h.repo.ProjectIssues("workbench")) != 2 {
 		t.Fatalf("%+v", r)
 	}
 }

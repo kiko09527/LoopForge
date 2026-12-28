@@ -64,7 +64,7 @@ func TestIPaaSBranchReusesTask(t *testing.T) {
 			c.Close()
 		}
 	}()
-	issue := domain.Issue{ID: "issue1", ProjectID: "platform", Title: "test", Kind: "requirement", Source: "local", Status: "todo"}
+	issue := domain.Issue{ID: "issue1", Number: 12, ProjectID: "platform", Title: "test", Kind: "requirement", Source: "local", Status: "todo"}
 	if err := s.PutIssue(issue); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestIPaaSBranchReusesTask(t *testing.T) {
 	}
 	for _, id := range []string{"one", "", "one", "two", "two"} {
 		v, err := e.LinkIssue(context.Background(), issue.ID, id)
-		if err != nil || v.TaskID != 45 || v.Keyword != "platform"+projectBranchDate(time.Now()) {
+		if err != nil || v.TaskID != 45 || v.Keyword != "platformR12"+projectBranchDate(time.Now()) {
 			t.Fatalf("%+v %v", v, err)
 		}
 	}
@@ -128,8 +128,18 @@ func TestIPaaSBranchDateReservations(t *testing.T) {
 	_, s := retryEngine(t)
 	task := repo.IPaaSLink{ProjectID: "platform", Keyword: "platform1234"}
 	b := repo.IPaaSLink{ProjectID: "platform", IssueID: "a", RepositoryID: "one", Service: "one", Keyword: "platform20261228", Branch: "Feature-one-user-platform20261228"}
-	if !matchesBranchKeyword(task, b) || branchProjectKey("proj-vcs0") != "projvcs0" {
+	issue := domain.Issue{ProjectID: "platform", Number: 1}
+	if !matchesBranchKeyword(issue, task, b) {
 		t.Fatal("older task must support a new dated branch")
+	}
+	b.Keyword = "platformR120261228"
+	b.Branch = "Feature-one-user-" + b.Keyword
+	if !matchesBranchKeyword(issue, task, b) {
+		t.Fatal("old task rejected a new requirement branch")
+	}
+	issue.Number = 2
+	if matchesBranchKeyword(issue, task, b) {
+		t.Fatal("wrong requirement number accepted")
 	}
 	if _, ok, err := s.ClaimIPaaSLink(b); err != nil || !ok {
 		t.Fatal(err)
@@ -137,5 +147,10 @@ func TestIPaaSBranchDateReservations(t *testing.T) {
 	b.IssueID = "b"
 	if _, ok, err := s.ClaimIPaaSLink(b); err == nil || ok {
 		t.Fatal("duplicate branch reserved")
+	}
+	b.Keyword = "platformR220261228"
+	b.Branch = "Feature-one-user-" + b.Keyword
+	if _, ok, err := s.ClaimIPaaSLink(b); err != nil || !ok {
+		t.Fatal("distinct requirement blocked", err)
 	}
 }

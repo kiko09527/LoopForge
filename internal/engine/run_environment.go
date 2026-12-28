@@ -265,6 +265,9 @@ func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
 	credentials.GitSSHKeys = e.repo.GitSSHKeysForRemotes(userID, sshRepositoryURLs(run.RepositoryContexts()))
 	identity := e.resolveGitIdentityForRun(run, credentials.GitHTTPCredentials)
 	if issue, ok := e.repo.Issue(run.ExecutionContext.IssueID); ok && issue.ProjectID == run.ExecutionContext.ProjectID {
+		if scope := issue.BranchScope(); scope != "" {
+			credentials.GitBranchProject = scope
+		}
 		credentials.GitTicket = gitwork.Ticket(issue.Title)
 	}
 	credentials.GitUserName = identity.name

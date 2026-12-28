@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -431,4 +432,20 @@ type NodeDecisionExpectation struct {
 	Status      string `json:"status"`
 	Attempt     int    `json:"attempt"`
 	ReworkCount int    `json:"reworkCount"`
+}
+
+var nonBranchKeyChar = regexp.MustCompile("[^a-zA-Z0-9]")
+
+// BranchProjectKey strips separators for the alphanumeric iPaaS keyword.
+func (i Issue) BranchProjectKey() string {
+	return nonBranchKeyChar.ReplaceAllString(i.ProjectID, "")
+}
+
+// BranchScope uses the project-local requirement number displayed in the UI.
+func (i Issue) BranchScope() string {
+	key := i.BranchProjectKey()
+	if key == "" || i.Number <= 0 {
+		return ""
+	}
+	return key + "R" + strconv.Itoa(i.Number)
 }

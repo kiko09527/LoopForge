@@ -619,6 +619,9 @@ func (h *assistantHandlers) bindWorkspaceGit(ctx context.Context, s *AgentToolSe
 		return command, credentials
 	}
 	if issue, ok := h.repo.Issue(s.IssueID); ok && issue.ProjectID == s.ProjectID {
+		if scope := issue.BranchScope(); scope != "" {
+			credentials.GitBranchProject = scope
+		}
 		credentials.GitTicket = gitwork.Ticket(issue.Title)
 	}
 	credentials.GitSSHHostKeys = h.repo.GitSSHKeysByHost(s.User.ID)

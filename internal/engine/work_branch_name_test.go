@@ -148,3 +148,20 @@ func TestProjectBranchDate(t *testing.T) {
 		t.Fatal("expected Beijing calendar date")
 	}
 }
+
+func TestRequirementBranchScope(t *testing.T) {
+	e, store := retryEngine(t)
+	issue := domain.Issue{ID: "numbered", ProjectID: "platform", Number: 12, Title: "demo", Status: "todo"}
+	if err := store.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	ec := domain.TelemetryContext{ProjectID: issue.ProjectID, IssueID: issue.ID, ResponsibleUserID: 1}
+	repos := []domain.RepositoryContext{{Name: "demo"}}
+	if err := e.assignProjectBranches(context.Background(), ec, repos); err != nil || repos[0].WorkBranch != "Feature-demo-demo-owner-platformR12"+projectBranchDate(time.Now()) {
+		t.Fatal(repos, err)
+	}
+	issue.ProjectID, issue.Number = "proj-vcs0", 1
+	if got := issue.BranchScope() + projectBranchDate(time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)); got != "projvcs0R120261228" {
+		t.Fatal(got)
+	}
+}

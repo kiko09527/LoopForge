@@ -123,7 +123,7 @@ func TestProjectBranchWorkspaceGit(t *testing.T) {
 	run(true, "remote", "add", "origin", remote)
 	run(true, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "base")
 	run(true, "push", "-u", "origin", "legacy")
-	if err := bindWorkspaceGitEnvironment(context.Background(), nil, dir, env, RunCredentials{GitBranchOwner: "ddzhao", GitBranchProject: "MPROJ", GitUserName: "Test", GitUserEmail: "test@example.com"}); err != nil {
+	if err := bindWorkspaceGitEnvironment(context.Background(), nil, dir, env, RunCredentials{GitBranchOwner: "ddzhao", GitBranchProject: "MPROJR12", GitUserName: "Test", GitUserEmail: "test@example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{"manual", "Feature-fund-ddzhao-MPROJ1234", "Feature-fund-ddzhao-MPROJ20000101", "Feature-fund-other-MPROJ1234", "Feature-ump-ddzhao-MPROJ1234", "Feature-fund-ddzhao-MPROJ12345", "Feature-fund-ddzhao-X1234", "master"} {
@@ -133,7 +133,7 @@ func TestProjectBranchWorkspaceGit(t *testing.T) {
 	run(true, "lf-branch", "legacy")
 	run(false, "lf-branch", "legacy")
 	branch := run(true, "branch", "--show-current")
-	if branch != "Feature-fund-ddzhao-MPROJ"+time.Now().UTC().Add(8*time.Hour).Format("20060102") {
+	if branch != "Feature-fund-ddzhao-MPROJR12"+time.Now().UTC().Add(8*time.Hour).Format("20060102") {
 		t.Fatal(branch)
 	}
 	run(true, "commit", "--allow-empty", "-m", "test")
@@ -147,7 +147,7 @@ func TestProjectBranchWorkspaceGit(t *testing.T) {
 	}
 	t.Setenv("LOOPFORGE_IPAAS_LINKS", "1")
 	t.Setenv("LOOPFORGE_REPOSITORY_CATALOG_FILE", catalog)
-	if err := bindWorkspaceGitEnvironment(context.Background(), nil, dir, env, RunCredentials{GitBranchOwner: "ddzhao", GitBranchProject: "MPROJ"}); err != nil {
+	if err := bindWorkspaceGitEnvironment(context.Background(), nil, dir, env, RunCredentials{GitBranchOwner: "ddzhao", GitBranchProject: "MPROJR12"}); err != nil {
 		t.Fatal(err)
 	}
 	run(false, "lf-branch", "legacy")

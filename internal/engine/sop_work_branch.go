@@ -177,6 +177,7 @@ func (e *Engine) generateSOPWorkBranch(ctx context.Context, request SOPWorkBranc
 // Project runs take precedence over legacy per-repository naming settings.
 func (e *Engine) assignProjectBranches(ctx context.Context, ec domain.TelemetryContext, repos []domain.RepositoryContext) error {
 	var login string
+	scope := ec.ProjectID
 	date := projectBranchDate(time.Now())
 	for i := range repos {
 		r := &repos[i]
@@ -230,6 +231,13 @@ func (e *Engine) assignProjectBranches(ctx context.Context, ec domain.TelemetryC
 				return errors.New("无法获取负责人登录名，不能创建分支")
 			}
 			login = user.LoginName
+			if ec.IssueID != "" {
+				issue, found := e.repo.Issue(ec.IssueID)
+				if !found || issue.ProjectID != ec.ProjectID || issue.BranchScope() == "" {
+					return errors.New("无法核对当前项目需求编号，不能创建分支")
+				}
+				scope = issue.BranchScope()
+			}
 		}
 		name := r.Name
 		if remote := strings.TrimSpace(r.CloneURL); remote != "" {
@@ -237,7 +245,7 @@ func (e *Engine) assignProjectBranches(ctx context.Context, ec domain.TelemetryC
 		} else if name == "" {
 			name = r.RepositoryID
 		}
-		prefix := "Feature-" + name + "-" + login + "-" + ec.ProjectID
+		prefix := "Feature-" + name + "-" + login + "-" + scope
 		branch := prefix + date
 		if name == "" || strings.Contains(branch, "/") || !domain.ValidNewWorkBranchName(branch) || len(branch) > 255 {
 			return fmt.Errorf("工程 %q 的工程名、登录名或项目 ID 无法组成合法分支名", name)

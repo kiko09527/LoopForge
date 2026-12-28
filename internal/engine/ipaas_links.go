@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -108,7 +107,11 @@ func (e *Engine) LinkIssue(ctx context.Context, issueID, repositoryID string) (r
 			return empty, errors.New("已指定已有分支，请先核对原关联，不覆盖已有分支")
 		}
 	}
-	keyword := branchProjectKey(issue.ProjectID) + projectBranchDate(time.Now())
+	scope := issue.BranchScope()
+	if scope == "" {
+		return empty, errors.New("缺少有效项目标识或需求编号，无法生成分支名")
+	}
+	keyword := scope + projectBranchDate(time.Now())
 	task, err := e.createLink(ctx, repo.IPaaSLink{ProjectID: issue.ProjectID, IssueID: issue.ID, Keyword: keyword}, issue.Title, "", "")
 	if err != nil || repositoryID == "" {
 		return task, err
@@ -174,21 +177,22 @@ func (e *Engine) createLink(ctx context.Context, v repo.IPaaSLink, title, url, b
 	return link, err
 }
 
-var nonAlphanumeric = regexp.MustCompile("[^a-zA-Z0-9]")
-
-func branchProjectKey(id string) string {
-	return nonAlphanumeric.ReplaceAllString(id, "")
-}
-
-// A task can predate its branch. Keep existing receipts valid and verify
-// the project and date on branches added to an older task.
-func matchesBranchKeyword(task, branch repo.IPaaSLink) bool {
+// Older tasks can have both legacy and newly numbered branch receipts.
+func matchesBranchKeyword(issue domain.Issue, task, branch repo.IPaaSLink) bool {
 	if task.Keyword == branch.Keyword {
 		return true
 	}
-	date, ok := strings.CutPrefix(branch.Keyword, branchProjectKey(task.ProjectID))
-	_, err := time.Parse("20060102", date)
-	return ok && err == nil && strings.HasSuffix(branch.Branch, "-"+branch.Keyword)
+	if !strings.HasSuffix(branch.Branch, "-"+branch.Keyword) {
+		return false
+	}
+	for _, prefix := range []string{issue.BranchScope(), issue.BranchProjectKey()} {
+		if date, ok := strings.CutPrefix(branch.Keyword, prefix); ok && prefix != "" {
+			if _, err := time.Parse("20060102", date); err == nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Both receipts must refer to this requirement, service and task.
@@ -197,7 +201,7 @@ func linkedBranch(rows []repo.IPaaSLink, issue domain.Issue, id, service, branch
 		return false
 	}
 	for _, task := range rows {
-		if task.ProjectID == issue.ProjectID && task.IssueID == issue.ID && task.RepositoryID == "" && task.State == "ready" && task.TaskID == b.TaskID && matchesBranchKeyword(task, b) {
+		if task.ProjectID == issue.ProjectID && task.IssueID == issue.ID && task.RepositoryID == "" && task.State == "ready" && task.TaskID == b.TaskID && matchesBranchKeyword(issue, task, b) {
 			return true
 		}
 	}
