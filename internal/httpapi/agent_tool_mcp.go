@@ -413,6 +413,11 @@ func (h *agentToolGateway) callTerminal(session *AgentToolSession, name string, 
 			}
 		}
 		if h.deps != nil && h.repo != nil {
+			if session.sopDesigner() {
+				if err := (&catalogHandlers{deps: h.deps}).checkDesignerModels(session, reply.Drafts); err != nil {
+					return mcpToolTextResult("草稿未提交，请根据 executor_models_list 修正后重新提交："+err.Error(), true), nil
+				}
+			}
 			if err := h.assistant().vetProposalDrafts(session, &reply); err != nil {
 				logAgentToolEvent("terminal-invalid", "mode="+string(session.Mode), "tool="+name, "err="+truncateRunes(err.Error(), 160))
 				return mcpToolTextResult("派发建议未提交，本轮继续："+err.Error(), true), nil

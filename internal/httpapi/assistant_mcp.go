@@ -141,6 +141,9 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 	ctx = context.WithValue(ctx, requestUserContextKey{}, domainUserToAuth(user))
 	ctx = context.WithValue(ctx, assistantEditSourceContextKey{}, domain.EvoVersionChatbot)
 	input := assistantToolInput(call)
+	if op.Name == "executor_models_list" {
+		delete(input.Query, "builtin")
+	}
 	if op.Name == "runs_start" && projectID != "" {
 		if body, ok := input.Body.(map[string]any); ok {
 			id, _ := body["projectId"].(string)

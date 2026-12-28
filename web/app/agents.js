@@ -230,7 +230,7 @@ function agentModelAPI(){return window.AgentFlowAssistantModels}
 function currentAgentExecutorId(){return $('#agentForm')?.elements?.executorId?.value||''}
 function agentModelItems(executorId,current){
   const cat=executorModelCatalogs()[executorId]||{},items=(cat.models||[]).filter(item=>item.id!=='default');
-  if(current&&current!=='default'&&current!==AGENT_CUSTOM_MODEL&&!items.some(m=>m.id===current))items.push({id:current,name:`${current}（历史模型）`,family:'other'});
+  if(cat.source!=='shared'&&current&&current!=='default'&&current!==AGENT_CUSTOM_MODEL&&!items.some(m=>m.id===current))items.push({id:current,name:`${current}（历史模型）`,family:'other'});
   if(cat.customModel)items.push({id:AGENT_CUSTOM_MODEL,name:'手动输入模型 ID…',icon:false});
   return items;
 }
@@ -296,6 +296,7 @@ function applyAgentModelUI(executorId,model,effort,pickFirst=false){
     }
   }
   const cat=executorModelCatalogs()[executorId]||{};
+  if(pickFirst&&editable&&model&&!(cat.models||[]).some(m=>m.id===model)){model='';effort=''}
   let choice=executorId?(model||(pickFirst&&editable?(cat.models||[]).find(item=>item.id!=='default')?.id:'')||''):'';
   if(editable&&choice&&choice!=='default'&&!(cat.models||[]).some(m=>m.id===choice)&&cat.customModel)choice=AGENT_CUSTOM_MODEL;
   picker.querySelector('[name="modelChoice"]').value=choice;
@@ -358,7 +359,7 @@ function selectAgent(a,rerender=true){
         if(revision!==agentModelRevision)return;
         const current=executor?.value||'';
         if(executor)paintExecutorSelect(executor,current);
-        applyAgentModelUI(current,agentEffectiveModel(f),f.elements.effort?.value||'');
+        applyAgentModelUI(current,agentEffectiveModel(f),f.elements.effort?.value||'',!a.id);
       });
     };
   }
@@ -376,9 +377,10 @@ function selectAgent(a,rerender=true){
   applyAgentModelUI(selectedId,model,effort);
   refreshModels.then(()=>{
     if(modelRevision!==agentModelRevision||modelUser!==state.currentUser?.id)return;
-    const id=a.id||executorConfigured(selectedId)?selectedId:'';
+    const shared=(state.data.executors||[]).find(x=>executorConfigured(x.id)&&executorModelCatalogs()[x.id]?.source==='shared');
+    const id=a.id||executorConfigured(selectedId)?selectedId:shared?.id||'';
     if(executor)paintExecutorSelect(executor,id);
-    applyAgentModelUI(id,model,effort,!a.id);
+    applyAgentModelUI(id,id===selectedId?model:'',id===selectedId?effort:'',!a.id);
     if(state.agentModalMode==='create'&&state.agentCreateStep===3)renderAgentCreateReview();
   });
   if(f.elements.id)f.elements.id.readOnly=!!a.id;
@@ -640,6 +642,12 @@ async function persistAgent(f){
     return null;
   }
   const model=agentEffectiveModel(f);
+  const catalog=executorModelCatalogs()[executorId];
+  if(catalog?.source==='shared'&&!catalog.models?.some(item=>item.id===model)){
+    toast('原模型已不可用，请重新选择当前共享模型','err');
+    if(creating)setAgentCreateStep(2);else setAgentTab('identity');
+    return null;
+  }
   if(executorId&&(creating||changedExecutor||f.elements.modelChoice?.value===AGENT_CUSTOM_MODEL)&&(!model||model==='default')){
     toast('请选择模型或填写模型 ID','err');
     if(creating)setAgentCreateStep(2);

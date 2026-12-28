@@ -510,3 +510,20 @@ test('platform roles are read-only for project members and can be copied', async
   await settle();
   assert.equal(app.document.querySelector('#agentSave').hidden, false);
 });
+
+test('new roles use the current shared model and discard stale preferences', async t => {
+  const app=await loadApp();
+  t.after(app.close);
+  const catalog=id=>({dsh:{configured:true,source:'shared',models:[{id,name:id}]}});
+  app.router.get('/api/executor-models',catalog('team-a'));
+  app.evaluate(`state.data.executors=[{id:'dsh',name:'DSH'}];state.data.assistantDefaults={};openAgentWizard()`);
+  await settle();
+  assert.equal(app.evaluate('currentAgentExecutorId()'),'dsh');
+  assert.equal(app.evaluate("agentEffectiveModel($('#agentForm'))"),'team-a');
+  app.document.querySelector('#agentModal .modal-close').click();
+  app.router.get('/api/executor-models',catalog('team-b'));
+  app.evaluate(`state.data.assistantDefaults={executor:'dsh',model:'team-a'};openAgentWizard()`);
+  await settle();
+  assert.equal(app.evaluate("agentEffectiveModel($('#agentForm'))"),'team-b');
+  assert.equal(app.evaluate("agentModelItems('dsh','team-a').map(m=>m.id).join()"),'team-b');
+});

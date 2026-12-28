@@ -450,7 +450,7 @@ func (h *catalogHandlers) agents(c *gin.Context) {
 				return
 			}
 			v.ExecutionRunnerID = strings.TrimSpace(v.ExecutionRunnerID)
-			if !h.validateRoleRunnerBinding(c, v) {
+			if !h.validateRoleRunnerBinding(c, v) || !h.validateRoleModel(c, v) {
 				return
 			}
 			if err := domain.ValidateVerificationGates(v.Verification); err != nil {
@@ -649,6 +649,14 @@ func (h *catalogHandlers) agent(c *gin.Context) {
 				c.JSON(http.StatusForbidden, gin.H{"error": "无权复制源项目中未共享的角色"})
 				return
 			}
+		}
+		copyRole := v
+		if copyRole.ProjectID != targetProject {
+			copyRole.ExecutionRunnerID = ""
+		}
+		copyRole.ProjectID = targetProject
+		if !h.validateRoleModel(c, copyRole) {
+			return
 		}
 		if v.Shared && sourceWritable {
 			if err := h.shareAgentAssets(v); err != nil {
@@ -1402,6 +1410,9 @@ func (h *catalogHandlers) workflows(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
 			}
+			if !h.validateLoopModels(c, v) {
+				return
+			}
 			if err := h.repo.ValidateWorkflowSharing(v); err != nil {
 				c.JSON(http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
@@ -1652,6 +1663,9 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			c.JSON(200, stored)
 			return
 		}
+		if !h.validateLoopModels(c, v) {
+			return
+		}
 		stored, err := h.repo.PublishWorkflow(id)
 		if err != nil {
 			respond(c, err)
@@ -1703,6 +1717,11 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 			v.SandboxProfileID = h.genericTemplateSandbox(v.SandboxProfileID, req.ProjectID)
 		}
 		if v.Generic {
+			target := v
+			target.ProjectID = req.ProjectID
+			if !h.validateLoopModels(c, target) {
+				return
+			}
 			stored, err := h.adoptGenericWorkflow(v, req.ID, req.Name, req.Owner, req.ProjectID, locale.Request(c.Request))
 			if err != nil {
 				respond(c, err)
@@ -1720,6 +1739,9 @@ func (h *catalogHandlers) workflow(c *gin.Context) {
 		v.ProjectID = req.ProjectID
 		v.Shared = false
 		v.ProjectCredentialIDs = nil
+		if !h.validateLoopModels(c, v) {
+			return
+		}
 		v.Status, v.Version, v.Revision = "draft", 1, 0
 		v.CreatedAt, v.UpdatedAt = time.Time{}, time.Time{}
 		if err := h.repo.PutWorkflow(v); err != nil {

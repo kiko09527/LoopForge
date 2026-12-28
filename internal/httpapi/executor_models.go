@@ -222,11 +222,26 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 		c.JSON(http.StatusOK, executorModelCatalogs("", loadAssistantModels("", "")))
 		return
 	}
+	catalogs := h.availableExecutorModels(c.Request, strings.TrimSpace(c.Query("projectId")), strings.TrimSpace(c.Query("runnerId")))
+	if source, _ := catalogEditSource(c.Request.Context()); source == domain.EvoVersionChatbot {
+		for id, cat := range catalogs {
+			if !cat.Configured || cat.RunnerDisabled {
+				delete(catalogs, id)
+				continue
+			}
+			cat.CustomModel = false
+			catalogs[id] = cat
+		}
+	}
+	c.JSON(http.StatusOK, catalogs)
+}
+
+func (h *catalogHandlers) availableExecutorModels(req *http.Request, projectID, runnerID string) map[string]executorModelCatalog {
 	var user domain.User
-	if current, ok := h.requestUser(c.Request, true); ok {
+	if current, ok := h.requestUser(req, true); ok {
 		if stored, found := h.repo.User(current.ID); found {
 			user = stored
-			refreshOfficialCodeBuddyModels(c.Request.Context(), user)
+			refreshOfficialCodeBuddyModels(req.Context(), user)
 		}
 	}
 	_, kimiBaseURL := assistantEngineCredential(user, runtime.AgentCLIKimi)
@@ -234,19 +249,29 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 	// A project SOP runs on the caller's project default machine, so the
 	// picker resolves credentials against the same machine.
 	// Without a default machine the run goes to the cloud pool, if any.
-	projectID := strings.TrimSpace(c.Query("projectId"))
 	hasCredential := engine.ExecutorCredentials(h.repo, user.ID, projectID)
 	if h.engine != nil {
 		hasCredential = h.engine.ExecutorCredentials(user.ID, projectID)
 	}
 	// A role or step bound to a machine runs only the CLIs that machine enables.
 	var boundRunner *domain.Runner
-	if runnerID := strings.TrimSpace(c.Query("runnerId")); runnerID != "" && projectID != "" {
+	if runnerID != "" && projectID != "" {
 		if runner, found := h.repo.Runner(runnerID); found && h.repo.CanUseRunner(runner, projectID, user.ID) {
 			boundRunner = &runner
 			hasCredential = engine.RunnerExecutorAccess(h.repo, user.ID, projectID, runner.ID)
+		} else {
+			return map[string]executorModelCatalog{}
+		}
+	} else {
+		runnerID = h.repo.ResolveRunnerDefaults(user.ID, projectID).Runner.ID
+		if runnerID != "" && projectID != "" {
+			runner, _ := h.repo.Runner(runnerID)
+			boundRunner = &runner
+			hasCredential = engine.RunnerExecutorAccess(h.repo, user.ID, projectID, runnerID)
 		}
 	}
+	shared := h.repo.FlashRelay.WithFlash(user, runnerID, false)
+
 	for _, engine := range append([]string{assistantEngineCodeBuddy}, assistantCLIEngines()...) {
 		id := engine
 		if engine == assistantEngineClaude {
@@ -257,8 +282,31 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 		catalog.Configured = hasCredential(engine)
 		catalog.RunnerDisabled = boundRunner != nil && !boundRunner.SupportsProvider(engine)
 		catalog.Personal = key != ""
+		if catalog.Configured && !catalog.Personal {
+			var ids []string
+			if engine == runtime.AgentCLIDeepSeek && h.repo.FlashRelay.Shared(shared) {
+				for _, model := range shared.AgentCLICredentials[engine].Models {
+					ids = append(ids, model.ID)
+				}
+			} else if engine == assistantEngineCodeBuddy {
+				if sponsor, ok := h.repo.SharedCodeBuddyKey(); ok {
+					ids = sponsor.Models
+				}
+			}
+			if len(ids) > 0 {
+				catalog.Source = "shared"
+				catalog.CustomModel = false
+				catalog.Default = ids[0]
+				catalog.Models = nil
+				for _, model := range ids {
+					catalog.Models = append(catalog.Models, executorModelInfo{ID: model, Name: model, Family: assistantModelFamily(model, engine), Efforts: catalog.Efforts})
+				}
+				catalogs[id] = catalog
+				continue
+			}
+		}
 		catalogs[id] = catalog
-		models := assistantDiscoveredModelsFor(c.Request.Context(), user, engine).models
+		models := assistantDiscoveredModelsFor(req.Context(), user, engine).models
 		if len(models) == 0 {
 			if engine != assistantEngineCodeBuddy && !assistantUsesBuiltinModels(user, engine) {
 				catalog.Models = []executorModelInfo{}
@@ -292,5 +340,5 @@ func (h *catalogHandlers) executorModels(c *gin.Context) {
 			catalogs[id] = catalog
 		}
 	}
-	c.JSON(http.StatusOK, catalogs)
+	return catalogs
 }
