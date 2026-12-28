@@ -547,6 +547,10 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 	}
 	var turn string
 	generate := h.generate
+	direct := h.ipaasCommand(req, savedConversation)
+	if direct != nil {
+		generate = func(context.Context, string, domain.User) (string, error) { return "", nil }
+	}
 	if generate == nil {
 		resume := false
 		var workspaceRepositoryHash string
@@ -888,7 +892,9 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 			return
 		}
 		var reply assistantReply
-		if term, ok := toolSession.takeFinal(); ok && term.Assistant != nil {
+		if direct != nil {
+			reply = *direct
+		} else if term, ok := toolSession.takeFinal(); ok && term.Assistant != nil {
 			reply = *term.Assistant
 		} else if cand, ok := recoverNativeAssistantReply(raw, req.ProjectID); err == nil && ok && len(cand.Drafts) == 0 {
 			// A completed conversational answer needs no terminal tool call.
@@ -986,6 +992,9 @@ func (h *assistantHandlers) chat(c *gin.Context) {
 				draftCtx = withConversationSession(ctx, req.SessionID)
 			}
 			reply.Drafts = h.resolveAssistantDrafts(draftCtx, user, req.ProjectID, reply.Drafts, approvalMode)
+			if direct != nil {
+				describeIPaaSReceipt(&reply)
+			}
 			var deadline time.Time
 			if sink != nil && req.RunID == "" {
 				deadline = time.Now().Add(assistantProposalTimeout)
@@ -1354,7 +1363,7 @@ func assistantSystemPromptText() string {
 	return strings.Join([]string{
 		assistantNativeSystemPrompt,
 		assistantDraftProtocolPrompt,
-		assistantCommonTailPrompt,
+		assistantCommonTailPrompt + enabledIPaaSGuide(),
 		"可写入的平台 MCP 工具（通过 drafts 提交）：" + assistantWriteToolNames(),
 	}, "\n")
 }
@@ -1367,14 +1376,14 @@ func assistantSystemPromptForMode(mode string) string {
 		return strings.Join([]string{
 			assistantNativeSystemPrompt,
 			assistantAutoWriteProtocolPrompt,
-			assistantCommonTailPrompt,
+			assistantCommonTailPrompt + enabledIPaaSGuide(),
 			"可调用的平台写入工具：" + assistantWriteToolNames(),
 		}, "\n")
 	case AssistantApprovalAssisted:
 		return strings.Join([]string{
 			assistantNativeSystemPrompt,
 			assistantAssistedProtocolPrompt,
-			assistantCommonTailPrompt,
+			assistantCommonTailPrompt + enabledIPaaSGuide(),
 			"可调用的平台写入工具：" + assistantWriteToolNames(),
 		}, "\n")
 	default:

@@ -177,6 +177,8 @@ export function operationSummary(
     {
       issues_import_tapd:
         "从 TAPD 导入需求并关联所选仓库，导入后继续当前对话。",
+      issues_ipaas_task: "关联当前需求的 iPaaS 任务，不创建分支。",
+      issues_ipaas_branch: "复用或创建当前需求的任务，通过 iPaaS 拉取工程分支，不启动 LOOP。",
       issues_dispatch: "为这条需求派发 LOOP，创建新的运行。",
       runs_start: "启动一次新的 LOOP 运行。",
       runs_approve: "批准此节点，流程将继续执行后续节点。",

@@ -15,3 +15,11 @@
 仅清单中名称和仓库名均为 member-python 的工程走本机 Docker。沿用开发分支、变更检测、推送校验和失败停止规则。平台从已确认的提交导出 app/ 和 requirements.txt，未压缩归档上限 16 MiB。节点只包含该工程时无需 iPaaS 登录。混合批次统一预检后并发执行，Docker 按容器健康状态判定，不产生流水线编号。
 
 管理员将已审核的 Dockerfile、compose.yaml 和 runtime.env 放在 /etc/loopforge-member-python/ 下，由 root 管理。服务名 api，镜像 member-python:local，容器 member-python-api-1，必须配置健康检查。分支提交不能覆盖这些文件。安装 member_worker.py 到 /opt/loopforge/bin/member-worker.py，安装同目录的 loopforge-member-python 两个 systemd 单元，SocketUser 与本机部署桥账号一致。执行 systemctl daemon-reload 并启用 loopforge-member-python.socket。只有专用工作进程使用 Docker 组权限，部署桥和业务容器均无需访问 Docker 套接字。构建失败保持旧版本，切换或健康检查失败尝试恢复旧镜像。
+
+## 需求、任务与分支
+
+先应用 migrations/057_issue_ipaas_links.sql 和 migrations/seed/004_ipaas_links.sql。在桥接服务设置 IPAAS_TASK_CONFIG，指向仅服务账号可读的 JSON 文件，配置 category、priority、teamid、director、relater、developer 和 tester。复用现有部署客户端登录，任务和分支均使用服务账号。平台配置好 LOOPFORGE_DEPLOY_SOCKET 和 LOOPFORGE_REPOSITORY_CATALOG_FILE 后启用 LOOPFORGE_IPAAS_LINKS=1。目录中的服务名和克隆地址应与项目配置一致。
+
+在项目新会话输入「创建需求：积分规则升级」，再输入「给 fund 创建分支」。需要第二个工程时在同一会话输入「给 gaea 创建分支」。无需求时可直接指定工程请求建分支。确认模式需先批准。每条需求复用同一任务，每个工程分别记录分支。仅支持 master 基线，member-python 继续走原流程。删除需求仅清理本地关联，远端记录保留。
+
+pending 或 unknown 表示未确认，需由管理员核对 iPaaS 后处理，切勿直接重发。rejected 表示明确拒绝，可在修复配置后重新请求。

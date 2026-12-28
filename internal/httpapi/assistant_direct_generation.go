@@ -17,6 +17,9 @@ import (
 func (h *assistantHandlers) claimDirectSharedGeneration(ctx context.Context, req assistantRequest, ownerID int64, actor domain.User, cancel context.CancelFunc) (domain.AssistantGeneration, *assistantDiagnosticsCollector, func(bool), error) {
 	g := domain.AssistantGeneration{ID: newAssistantSessionID(), SessionID: req.SessionID, UserID: ownerID, ActorID: actor.ID, ActorName: actor.LoginName, ProjectID: req.ProjectID, Status: "running", StartedAt: time.Now().UTC()}
 	pending := assistantConversation{ID: req.SessionID, Shared: true, ProjectID: req.ProjectID, Model: req.Model, Effort: req.Effort, RunID: req.RunID, Messages: req.Messages}
+	if existing, ok := h.repo.AssistantSession(ownerID, req.SessionID); ok && existing.ProjectID == req.ProjectID && req.RunID == "" {
+		pending.IssueID = existing.IssueID
+	}
 	if err := h.repo.BeginAssistantGeneration(g, pending); err != nil {
 		return g, nil, nil, err
 	}

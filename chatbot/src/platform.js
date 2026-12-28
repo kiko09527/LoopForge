@@ -10,6 +10,8 @@ export const actionNames = {
   runs_cancel: "取消运行",
   runs_pause: "暂停运行",
   runs_resume: "继续运行",
+  issues_ipaas_task: "创建或复用 iPaaS 任务",
+  issues_ipaas_branch: "通过 iPaaS 创建分支",
   issues_dispatch: "派发 LOOP",
   issues_save: "保存需求",
   issues_import_tapd: "导入 TAPD 需求",

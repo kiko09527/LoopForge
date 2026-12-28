@@ -139,4 +139,17 @@ func TestProjectBranchWorkspaceGit(t *testing.T) {
 	run(true, "checkout", "legacy")
 	run(true, "commit", "--allow-empty", "-m", "update")
 	run(true, "push", "origin", "legacy")
+	catalog := filepath.Join(t.TempDir(), "catalog")
+	if err := os.WriteFile(catalog, []byte(`[{"name":"fund"}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LOOPFORGE_IPAAS_LINKS", "1")
+	t.Setenv("LOOPFORGE_REPOSITORY_CATALOG_FILE", catalog)
+	if err := bindWorkspaceGitEnvironment(context.Background(), nil, dir, env, RunCredentials{GitBranchOwner: "ddzhao", GitBranchProject: "MPROJ"}); err != nil {
+		t.Fatal(err)
+	}
+	run(false, "lf-branch", "legacy")
+	run(false, "branch", "Feature-fund-ddzhao-MPROJ4555")
+	run(false, "push", "origin", "HEAD:refs/heads/Feature-fund-ddzhao-MPROJ4555")
+	run(true, "checkout", branch)
 }

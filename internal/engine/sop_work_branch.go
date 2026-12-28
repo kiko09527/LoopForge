@@ -188,6 +188,27 @@ func (e *Engine) assignProjectBranches(ctx context.Context, ec domain.TelemetryC
 		if r.AlignOnly || r.RequireExistingWorkBranch || (ec.ParentRunID != "" && r.WorkBranch != "") {
 			continue
 		}
+		service, err := managedService(r.CloneURL)
+		if err != nil {
+			return err
+		}
+		if service != "" {
+			if ec.IssueID == "" {
+				return errors.New("iPaaS 工程新建分支需要先关联需求")
+			}
+			issue, ok := e.repo.Issue(ec.IssueID)
+			if !ok || issue.ProjectID != ec.ProjectID {
+				return errors.New("需求不属于该项目")
+			}
+			link, err := e.LinkIssue(ctx, ec.IssueID, r.RepositoryID)
+			if err != nil {
+				return fmt.Errorf("%s 关联 iPaaS 失败: %w", service, err)
+			}
+			r.WorkBranch = link.Branch
+			r.CreateNewWorkBranch = false
+			r.RequireExistingWorkBranch = true
+			continue
+		}
 		if login == "" {
 			user, ok := e.repo.User(ec.ResponsibleUserID)
 			if !ok || user.LoginName == "" {

@@ -350,7 +350,7 @@ function issueKanbanCard(i){
   const cardTone=needsConfirm?' needs-confirm':(isFailed?' needs-attention':'');
   return `<article class="kanban-card${cardTone}" draggable="${issueProjectWritable(i.projectId)}" data-id="${escapeHTML(i.id)}">
     <div class="kanban-card-top"><b>${escapeHTML(key)}</b>${issueSelectionCheckbox(i)}</div>
-    <h4 title="${escapeHTML(i.title)}" data-i18n-data>${issueTitleMarkup(i.title)}</h4>
+    <h4 title="${escapeHTML(i.title)}" data-i18n-data>${issueTitleMarkup(i.title)}${ipaasIssueChip(i)}</h4>
     <div class="kanban-card-meta">
       ${issuePriorityMarkup(i.priority)}
       <span class="kanban-stage ${stage.key}" title="${escapeHTML(stage.hint||'')}">${issueStageBadge(stage)}</span>
@@ -533,8 +533,16 @@ function issueTitleMarkup(title){
   const pills=tags.map(t=>`<span class="issue-title-tag tone-${issueTagTone(t)}" title="${escapeHTML(t)}" data-i18n-skip>${escapeHTML(t)}</span>`).join('');
   return `${pills}<b title="${escapeHTML(title||'')}">${escapeHTML(rest)}</b>`;
 }
+function ipaasIssueChip(i){
+  const links=i.ipaasLinks||[],task=links.find(l=>!l.repositoryId);
+  if(!task)return '';
+  const branches=links.filter(l=>l.repositoryId);
+  const label=task.taskId?'iPaaS #'+task.taskId:task.state==='rejected'?'iPaaS 创建失败':'iPaaS 待核对';
+  const detail=branches.map(l=>l.service+' · '+(l.branch||(l.state==='rejected'?'创建失败':'待核对'))).join('\n');
+  return '<span class="issue-title-tag issue-relation-tag tone-accent" title="'+escapeHTML(detail||label)+'">'+escapeHTML(label)+'</span>';
+}
 function issueRelationChips(i){
-  const chips=[],children=issueChildren(i);
+  const chips=[ipaasIssueChip(i)].filter(Boolean),children=issueChildren(i);
   if(children.length){
     const done=children.filter(c=>issueStatusCompleted(c)||c.status==='cancelled').length;
     chips.push(`<span class="issue-title-tag issue-relation-tag tone-accent" title="${escapeHTML(lfT('父需求：子需求全部完成后才能做集成验收','Parent: integration acceptance starts once every child finishes'))}">${escapeHTML(lfT(`子需求 ${done}/${children.length}`,`Children ${done}/${children.length}`))}</span>`);

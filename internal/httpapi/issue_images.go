@@ -24,6 +24,8 @@ const (
 )
 
 type issueWriteRequest struct {
+	DeferRepository       bool   `json:"deferRepository,omitempty"`
+	IPaaSBranchRepository string `json:"ipaasBranchRepository,omitempty"`
 	domain.Issue
 	SyncTarget string  `json:"syncTarget"`
 	TapdID     *string `json:"tapdId"`

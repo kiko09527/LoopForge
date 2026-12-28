@@ -63,8 +63,9 @@ func WithSandboxGit(ctx context.Context, sandbox Sandbox, credentials RunCredent
 			switch git.Args[0] {
 			case "clone", "fetch", "pull", "push", "ls-remote":
 				remote := gitwork.WorkspaceRemote(ctx, git.Args)
-				if host, ok := gitwork.HTTPSRemoteHost(remote); ok && credentials.GitHTTPCredentials[host].Token != "" {
-					scoped := RunCredentials{GitHTTPCredentials: map[string]domain.GitHTTPExecutionCredential{host: credentials.GitHTTPCredentials[host]}}
+				if ep, ok := gitwork.GitHTTPRemoteEndpoint(remote); ok && credentials.GitHTTPCredentials[ep.Scope()].Token != "" {
+					host := ep.Scope()
+					scoped := RunCredentials{GitBranchOwner: credentials.GitBranchOwner, GitBranchProject: credentials.GitBranchProject, GitTicket: credentials.GitTicket, GitHTTPCredentials: map[string]domain.GitHTTPExecutionCredential{host: credentials.GitHTTPCredentials[host]}}
 					gitEnv, stop, err := RunGitEnvironment(ctx, execution, workspace, scoped)
 					if err != nil {
 						return "", err

@@ -5,6 +5,7 @@ import { loadApp, settle } from '../lib/load-app.mjs';
 test('issue list helpers filter, format, parse repositories, and persist edits', async (t) => {
   const app = await loadApp();
   t.after(app.close);
+  assert.match(app.evaluate("issueRelationChips({id:'i',ipaasLinks:[{taskId:55},{repositoryId:'r',service:'demo',branch:'Feature-demo'}]})"),/iPaaS #55/);
   const saved = { id: 'issue-1', projectId: 'project-1', title: 'Saved title', status: 'todo', source: 'tapd',
     externalRef: { externalId: 'T-9', externalUrl: 'https://tapd.example/T-9' } };
   app.router.put('/api/issues', saved);

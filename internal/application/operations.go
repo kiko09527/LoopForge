@@ -50,6 +50,8 @@ func PublicOperations() []Operation {
 		{Name: "issues_chat_clarify_cancel", Description: "Cancel one issue's in-flight AI clarification", Method: "POST", Path: "/api/issues/{id}/chat-clarify/cancel"},
 		{Name: "issues_clarification_save", Description: "Save an existing work-item clarification and write it back to its external source", Method: "POST", Path: "/api/issues/{id}/clarification"},
 		{Name: "issues_reopen", Description: "Reopen a delivered issue", Method: "POST", Path: "/api/issues/{id}/reopen"},
+		{Name: "issues_ipaas_task", Description: "创建或复用当前需求的 iPaaS 任务，path.id 为需求 ID。不创建分支或启动 LOOP。", Method: "POST", Path: "/api/issues/{id}/ipaas-task"},
+		{Name: "issues_ipaas_branch", Description: "创建或复用工程的 iPaaS 分支，自动检查并补建任务。path.id 为需求 ID，body.repositoryId 是当前项目的工程 ID。不会派发 LOOP。", Method: "POST", Path: "/api/issues/{id}/ipaas-branch"},
 		{Name: "issues_dispatch", Description: "Dispatch or rerun the issue's LOOP", Method: "POST", Path: "/api/issues/{id}/dispatch"},
 		{Name: "issues_import_tapd", Description: "Import one TAPD story, bug or task from a URL or shared title and link. Requires repositoryIds; optional workflowId binds LOOP; repositoryBranches maps bound repository IDs to existing work branches to continue directly; single-repository clients may use baseBranch. Empty or unlisted branches create new work branches from each configured main branch; continuing branches always target that repository's configured main branch for MRs.", Method: "POST", Path: "/api/issues/import-tapd"},
 		{Name: "clarification_chat", Description: "Run AI clarification before an issue exists", Method: "POST", Path: "/api/chat-clarify"},

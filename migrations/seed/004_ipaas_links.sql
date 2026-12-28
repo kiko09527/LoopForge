@@ -1,0 +1,4 @@
+SET NAMES utf8mb4;
+INSERT IGNORE INTO skills (id,name,payload,updated_at) VALUES
+('ipaas-task','iPaaS 创建任务',JSON_OBJECT('id','ipaas-task','name','iPaaS 创建任务','shared',true,'description','为当前需求创建或复用 iPaaS 任务','content','---\nname: ipaas-task\ndescription: 仅关联 iPaaS 任务\n---\n从当前对话确定需求；没有需求时用 issues_save 保存本地需求，sopMode=none。使用 issues_ipaas_task，path.id 传真实需求编号。报告返回的 taskId。不创建分支、派发或部署。'),UTC_TIMESTAMP()),
+('ipaas-branch','iPaaS 创建分支',JSON_OBJECT('id','ipaas-branch','name','iPaaS 创建分支','shared',true,'description','按需求复用任务并关联多个工程开发分支','content','---\nname: ipaas-branch\ndescription: 创建并绑定 iPaaS 工程分支\n---\n优先使用当前会话的需求。没有时先用 issues_save 创建本地需求，标题为工程名加分支开发，关联工程，sopMode=none。按工程依次调用 issues_ipaas_branch，path.id 使用同一需求 ID，body.repositoryId 为实际工程 ID。服务端负责检查和补建任务。按返回的 branch 获取远端分支。禁止直接用 Git 新建分支或读取凭据；不启动 LOOP 或部署。'),UTC_TIMESTAMP());

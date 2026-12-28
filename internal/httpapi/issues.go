@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -324,9 +325,16 @@ func (h issuesHandlers) issues(c *gin.Context) {
 				return
 			}
 		}
+		if req.IPaaSBranchRepository != "" && (found || !slices.Contains(v.EffectiveRepositoryIDs(), req.IPaaSBranchRepository) || v.ProjectID == "" || req.SyncTarget != "" && req.SyncTarget != "local") {
+			c.JSON(400, gin.H{"error": "自动补建仅适用于当前项目下明确指定工程的新需求"})
+			return
+		}
 		if err := h.bindIssueRepositories(&v); err != nil {
 			c.JSON(400, map[string]string{"error": err.Error()})
 			return
+		}
+		if req.DeferRepository && !found && req.IPaaSBranchRepository == "" && v.Kind == "requirement" && v.SOPMode == "none" && os.Getenv("LOOPFORGE_IPAAS_LINKS") == "1" {
+			v.RepositoryID, v.RepositoryIDs, v.RepositoryBranches, v.BaseBranch = "", nil, nil, ""
 		}
 		if !h.bindIssueRunner(c, &v, req.ExecutionRunnerID, existing, found) {
 			return
@@ -423,6 +431,23 @@ func (h issuesHandlers) issues(c *gin.Context) {
 			return
 		}
 		stored, _ := h.repo.Issue(v.ID)
+		if !found && stored.Kind == "requirement" && os.Getenv("LOOPFORGE_IPAAS_LINKS") == "1" && !stored.Completed() && stored.Status != "cancelled" {
+			if current, ok := h.requestUser(c.Request, true); ok && current != nil {
+				linkDispatchingConversation(h.deps, c.Request, current.ID, stored)
+			}
+			_, linkErr := h.engine.LinkIssue(c.Request.Context(), stored.ID, req.IPaaSBranchRepository)
+			stored, _ = h.repo.Issue(v.ID)
+			if linkErr != nil {
+				views, err := h.issueDeletionViews([]domain.Issue{stored})
+				if err != nil {
+					respond(c, err)
+					return
+				}
+				views[0].IPaaSError = linkErr.Error()
+				c.JSON(200, views[0])
+				return
+			}
+		}
 		h.writeIssueView(c, 200, stored)
 		return
 	}
@@ -525,6 +550,8 @@ var issueRoutes = map[string]issueRoute{
 	"/api/issues/:id/resync-tapd":               {handle: issuesHandlers.resyncTAPDIssue, methods: []string{http.MethodPost}},
 	"/api/issues/:id/requirement":               {handle: issuesHandlers.issueRequirement, methods: []string{http.MethodGet}},
 	"/api/issues/:id/sops":                      {handle: issuesHandlers.issueSOPs, methods: []string{http.MethodGet, http.MethodPut}},
+	"/api/issues/:id/ipaas-task":                {handle: issuesHandlers.linkIPaaS, methods: []string{http.MethodPost}},
+	"/api/issues/:id/ipaas-branch":              {handle: issuesHandlers.linkIPaaS, methods: []string{http.MethodPost}},
 	"/api/issues/:id/dispatch":                  {handle: issuesHandlers.dispatchIssueRoute, methods: []string{http.MethodPost}},
 	"/api/issues/:id/dispatch-preflight":        {handle: issuesHandlers.dispatchIssueRoute, methods: []string{http.MethodPost}},
 }

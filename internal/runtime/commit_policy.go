@@ -3,7 +3,9 @@ package runtime
 import (
 	"agentflow/internal/domain"
 	"agentflow/internal/gitwork"
+	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -30,6 +32,19 @@ func gitPolicyConfig(workspace, guestPath string, credentials RunCredentials) (s
 		}
 		config += fmt.Sprintf("\tscope = %s\n[alias]\n\tlf-branch = %s\n", strconv.Quote(scope), strconv.Quote("!sh \"$(git config --system core.hooksPath)/lf-branch\""))
 	}
+	if os.Getenv("LOOPFORGE_IPAAS_LINKS") == "1" {
+		data, err := os.ReadFile(os.Getenv("LOOPFORGE_REPOSITORY_CATALOG_FILE"))
+		var rows []struct{ Name string }
+		if err != nil || json.Unmarshal(data, &rows) != nil {
+			return "", fmt.Errorf("无法读取 iPaaS 清单")
+		}
+		config += "[loopforge]\n"
+		for _, row := range rows {
+			if row.Name != "member-python" {
+				config += "\tmanaged = " + strconv.Quote(row.Name) + "\n"
+			}
+		}
+	}
 	return config, nil
 }
 
@@ -42,6 +57,10 @@ prefix() {
   repo=${repo##*:}
   repo=${repo%.git}
   [ -n "$repo" ] && [ -n "$scope" ] || { echo "需要工程远端地址和项目用户身份" >&2; exit 1; }
+  if git config --system --get-all loopforge.managed | grep -Fxq -- "$repo"; then
+    echo "该工程必须通过 iPaaS 创建任务和分支，请获取已创建的远端分支" >&2
+    exit 1
+  fi
   stem="Feature-$repo$scope"
   git check-ref-format --branch "${stem}1000" >/dev/null
 }

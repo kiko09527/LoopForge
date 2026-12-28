@@ -153,6 +153,12 @@ func (h *assistantHandlers) callAssistantPlatform(ctx context.Context, user doma
 			}
 		}
 	}
+	if strings.HasPrefix(op.Name, "issues_ipaas_") {
+		issue, ok := h.repo.Issue(input.Path["id"])
+		if !ok || issue.ProjectID != projectID {
+			return "", fmt.Errorf("只能为当前项目的需求创建任务或分支")
+		}
+	}
 	if op.Name == "runs_control_get" {
 		run, ok := h.repo.RunState(input.Path["id"])
 		if !ok || run.ExecutionContext.ProjectID != projectID {

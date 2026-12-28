@@ -337,6 +337,27 @@ func (h issuesHandlers) issueSOPs(c *gin.Context, issue domain.Issue) {
 	c.JSON(http.StatusOK, stored)
 }
 
+func (h issuesHandlers) linkIPaaS(c *gin.Context, issue domain.Issue) {
+	var req struct {
+		RepositoryID string `json:"repositoryId"`
+	}
+	if c.FullPath() == "/api/issues/:id/ipaas-branch" {
+		if !decode(c, &req) {
+			return
+		}
+		if req.RepositoryID == "" {
+			c.JSON(400, gin.H{"error": "请选择工程"})
+			return
+		}
+	}
+	link, err := h.engine.LinkIssue(c.Request.Context(), issue.ID, req.RepositoryID)
+	if err != nil {
+		c.JSON(409, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(200, link)
+}
+
 func (h issuesHandlers) dispatchIssueRoute(c *gin.Context, issue domain.Issue) {
 	var request struct {
 		Rerun         bool   `json:"rerun"`

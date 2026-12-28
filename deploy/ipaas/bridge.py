@@ -52,6 +52,47 @@ def load_client(path):
     return client
 
 
+def link_issue(request, catalog, client, config):
+    link = request["Link"]
+    if not link["issueId"] or not link["projectId"]:
+        raise ValueError()
+    service = link.get("service")
+    if service:
+        keyword = link["keyword"]
+        if (service == LOCAL or not re.fullmatch(r"[\w.-]+", service, re.ASCII)
+                or not any(x["url"] == request["URL"] and x["name"] == service for x in catalog)
+                or not re.fullmatch("[A-Za-z0-9]+", keyword)
+                or request["Base"] != "master" or type(link["taskId"]) is not int or link["taskId"] <= 0):
+            raise ValueError()
+        path = "/v2/" + quote(service) + "/branch"
+        body = dict(category="Feature", keyword=keyword, tasks=[link["taskId"]], base="master")
+    else:
+        path = "/task/task"
+        body = {k: config[k] for k in ("category","priority","teamid","director","relater","developer","tester")}
+        body["title"] = request["Title"].strip()
+        if not body["title"]:
+            raise ValueError()
+    try:
+        client.configure()
+    except Exception:
+        return {"Error": "iPaaS 登录失败，尚未创建", "Rejected": True}
+    try:
+        data = client.request(path, body)
+        if isinstance(data, dict):
+            ident = client.field(data, "ID", "id", "taskid", "taskId")
+        else:
+            ident = data
+        result = {"ID": client.number(ident)}
+        if service:
+            result["Branch"] = data["name"]
+        return result
+    except Exception as exc:
+        status = getattr(exc, "business_status", None)
+        if status is not None:
+            return {"Error": f"iPaaS 拒绝创建 ({status})，请核对任务和分支参数", "Rejected": True}
+        return {"Error": "iPaaS 返回结果未确认，请核对记录，勿重复创建"}
+
+
 def targets(request, catalog):
     names = {row["url"]: row["name"] for row in catalog}
     rows = {}
@@ -232,7 +273,10 @@ def main():
         request = json.loads(conn.makefile("rb").readline(23 << 20))
         catalog = json.loads(Path(os.environ["LOOPFORGE_REPOSITORY_CATALOG_FILE"]).read_text())
         journal = Journal(os.environ["IPAAS_HISTORY"])
-        if request == {"Check": True}:
+        if "Link" in request:
+            config = json.loads(Path(os.environ["IPAAS_TASK_CONFIG"]).read_text())
+            result = link_issue(request, catalog, load_client(os.environ["IPAAS_CLIENT"]), config)
+        elif request == {"Check": True}:
             client = load_client(os.environ["IPAAS_CLIENT"])
             client.configure()
             result = {"Success": True, "Report": f"工程清单 {len(catalog)} 项，认证正常"}

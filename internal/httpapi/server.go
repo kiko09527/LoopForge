@@ -480,6 +480,8 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.Any("/api/issues/:id/resync-tapd", api.issues.issue)
 	g.Any("/api/issues/:id/requirement", api.issues.issue)
 	g.Any("/api/issues/:id/sops", api.issues.issue)
+	g.POST("/api/issues/:id/ipaas-task", api.issues.issue)
+	g.POST("/api/issues/:id/ipaas-branch", api.issues.issue)
 	g.Any("/api/issues/:id/dispatch", api.issues.issue)
 	g.POST("/api/issues/:id/dispatch-preflight", api.issues.issue)
 	rooms := &roomsHandlers{deps: d}

@@ -8,7 +8,9 @@ import (
 )
 
 type issueDeletionView struct {
+	IPaaSError string `json:"ipaasError,omitempty"`
 	domain.Issue
+	IPaaSLinks            []repo.IPaaSLink         `json:"ipaasLinks,omitempty"`
 	DeletionAllowed       bool                     `json:"deletionAllowed"`
 	DeletionRequiresForce bool                     `json:"deletionRequiresForce,omitempty"`
 	DeletionBlock         *repo.IssueDeletionBlock `json:"deletionBlock,omitempty"`
@@ -23,11 +25,21 @@ func (h issuesHandlers) issueDeletionViews(issues []domain.Issue) ([]issueDeleti
 	if issues == nil {
 		return nil, nil
 	}
+	links, err := h.repo.IPaaSLinks(issues)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]issueDeletionView, 0, len(issues))
 	for _, issue := range issues {
 		state := states[issue.ID]
+		var related []repo.IPaaSLink
+		for _, link := range links[issue.ID] {
+			if link.ProjectID == issue.ProjectID {
+				related = append(related, link)
+			}
+		}
 		out = append(out, issueDeletionView{
-			Issue:                 issue,
+			Issue: issue, IPaaSLinks: related,
 			DeletionAllowed:       state.Block == nil,
 			DeletionRequiresForce: state.RequiresForce(),
 			DeletionBlock:         state.Block,
