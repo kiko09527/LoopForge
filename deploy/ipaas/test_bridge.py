@@ -40,6 +40,13 @@ class Deployment(unittest.TestCase):
         self.req = dict(Actor=1, Project="p", Issue="i", Run="r", Node="n", Attempt=1,
                         Targets=[dict(URL=t["url"], Branch="feature/A", SHA="a"*40) for t in self.catalog])
 
+    def test_catalog_suffix(self):
+        self.req["Targets"][0]["URL"] = "https://example.test/a/"
+        self.assertIn("a", bridge.targets(self.req, self.catalog))
+        self.req["Targets"][0]["URL"] = "https://example.test/other/a"
+        with self.assertRaises(KeyError):
+            bridge.targets(self.req, self.catalog)
+
     def batch(self):
         execute = bridge.execute
         def fast(*args, **kwargs):

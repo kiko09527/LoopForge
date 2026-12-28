@@ -153,3 +153,14 @@ Base the decision on what actually happened. Provide a factual reason in English
 
 必须根据当前真实情况选择，不要把 fail 当成 rework，也不要用 human 掩盖明确失败。reason 必须解释作出该终态的事实依据；rework 可用 actionRequired 写清返工要求；可附带 findings 和 evidence。不要用报告文本或最终回复代替工具调用。若节点未配置自定义交付物文件且结论引用了知识库，请将含 [[knowledge:<id>]] 标记的完整结论作为最终回复输出，不要在提交终态后仅回复简短确认语覆盖前文。只有该工具调用成功，本节点才算完成。`, reworkInstruction)
 }
+
+// A review configured to reject upstream should not retry the same code
+// when an agent reports a negative verdict as fail instead of rework.
+func reviewDecision(node domain.WorkflowNode, result *domain.GateResult) *domain.GateResult {
+	if result != nil && result.Decision == "fail" && node.Type == "agent" && node.ID == "review" && node.OnFailure == "reject" && node.RejectTo != "" {
+		copy := *result
+		copy.Decision = "rework"
+		return &copy
+	}
+	return result
+}

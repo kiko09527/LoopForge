@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -25,7 +26,7 @@ func TestIPaaSBranchReusesTask(t *testing.T) {
 	t.Setenv("LOOPFORGE_REPOSITORY_CATALOG_FILE", filepath.Join(dir, "list"))
 	var defs []domain.Repository
 	for _, name := range []string{"one", "two"} {
-		def := domain.Repository{ID: name, Name: name, CloneURL: "https://example.org/" + name + ".git", ProjectID: "platform", DefaultBranch: "master"}
+		def := domain.Repository{ID: name, Name: name, CloneURL: "https://example.org/" + name, ProjectID: "platform", DefaultBranch: "master"}
 		if err := s.PutRepository(def); err != nil {
 			t.Fatal(err)
 		}
@@ -92,6 +93,28 @@ func TestIPaaSBranchReusesTask(t *testing.T) {
 		repos := []domain.RepositoryContext{{RepositoryID: def.ID, CloneURL: def.CloneURL}}
 		if err := e.assignProjectBranches(context.Background(), domain.TelemetryContext{IssueID: issue.ID, ProjectID: issue.ProjectID}, repos); err != nil || !repos[0].RequireExistingWorkBranch || repos[0].WorkBranch != stored.RepositoryBranches[def.ID] {
 			t.Fatal(repos, err)
+		}
+	}
+	ec := domain.TelemetryContext{IssueID: issue.ID, ProjectID: issue.ProjectID}
+	rc := domain.RepositoryContext{RepositoryID: "one", CloneURL: defs[0].CloneURL + ".git/", WorkBranch: stored.RepositoryBranches["one"], RequireExistingWorkBranch: true}
+	if err := e.assignProjectBranches(context.Background(), ec, []domain.RepositoryContext{rc}); err != nil {
+		t.Fatal(err)
+	}
+	run := domain.Run{ExecutionContext: ec, Repositories: []domain.RepositoryContext{rc}}
+	if managed, err := e.checkRunBranchLinks(run); !managed || err != nil {
+		t.Fatal(managed, err)
+	}
+	run.Repositories[0].RequireExistingWorkBranch = false
+	if _, err := e.checkRunBranchLinks(run); err == nil {
+		t.Fatal("legacy run continued")
+	}
+	rc.WorkBranch = "Feature-one-user-manual1234"
+	if err := e.assignProjectBranches(context.Background(), ec, []domain.RepositoryContext{rc}); err == nil || !strings.Contains(err.Error(), "iPaaS") {
+		t.Fatal("unlinked branch accepted", err)
+	}
+	for _, url := range []string{"https://elsewhere.org/one", "https://example.org/other/one.git", "https://example.org/One", "https://example.org/one.git?ref=x"} {
+		if service, err := managedService(url); err != nil || service != "" {
+			t.Fatal("wrong repository", url, service, err)
 		}
 	}
 	if calls.Load() != 3 {

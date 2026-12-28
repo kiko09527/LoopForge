@@ -1538,6 +1538,12 @@ func TestSubmitReworkWithoutRejectToDegradesToFail(t *testing.T) {
 
 func TestSubmitReworkRejectsUpstreamInsteadOfRetrying(t *testing.T) {
 	t.Parallel()
+	for _, decision := range []string{"fail", "rework"} {
+		t.Run(decision, func(t *testing.T) { testReviewReject(t, decision) })
+	}
+}
+
+func testReviewReject(t *testing.T, decision string) {
 	dir := t.TempDir()
 	s, err := repo.OpenTest()
 	if err != nil {
@@ -1546,12 +1552,12 @@ func TestSubmitReworkRejectsUpstreamInsteadOfRetrying(t *testing.T) {
 	t.Cleanup(s.Close)
 	// Attempt 1 submits rework; if the node (wrongly) retries locally, attempt
 	// 2 would pass and the upstream node would never be reworked.
-	if err := s.PutAgent(domain.AgentDefinition{ID: "rework-upstream-agent", Name: "rework-upstream-agent", ExecutorID: "mock", Prompt: "[[mock:gate=rework,pass]]"}); err != nil {
+	if err := s.PutAgent(domain.AgentDefinition{ID: "rework-upstream-agent", Name: "rework-upstream-agent", ExecutorID: "mock", Prompt: "[[mock:gate=" + decision + ",pass]]"}); err != nil {
 		t.Fatal(err)
 	}
 	wf := domain.WorkflowDefinition{ID: "rework-upstream", Name: "rework upstream", SandboxProfileID: "test-native", Nodes: []domain.WorkflowNode{
 		{ID: "repair", Name: "repair", Type: "script", ScriptLanguage: "shell", Script: "true", MaxAttempts: 1},
-		{ID: "review", Name: "review", Type: "agent", AgentID: "rework-upstream-agent", ExecutorID: "mock", MaxAttempts: 3, MaxReworks: 3, RejectTo: "repair"},
+		{ID: "review", Name: "review", Type: "agent", AgentID: "rework-upstream-agent", ExecutorID: "mock", OnFailure: "reject", MaxAttempts: 3, MaxReworks: 3, RejectTo: "repair"},
 	}, Edges: []domain.WorkflowEdge{{ID: "e1", Source: "repair", Target: "review", When: "success"}}}
 	if err := s.PutWorkflow(wf); err != nil {
 		t.Fatal(err)

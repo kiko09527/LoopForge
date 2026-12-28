@@ -52,6 +52,11 @@ def load_client(path):
     return client
 
 
+def catalog_url(url):
+    url = url.strip().rstrip("/")
+    return url[:-4] if url.endswith(".git") else url
+
+
 def link_issue(request, catalog, client, config):
     link = request["Link"]
     if not link["issueId"] or not link["projectId"]:
@@ -60,7 +65,7 @@ def link_issue(request, catalog, client, config):
     if service:
         keyword = link["keyword"]
         if (service == LOCAL or not re.fullmatch(r"[\w.-]+", service, re.ASCII)
-                or not any(x["url"] == request["URL"] and x["name"] == service for x in catalog)
+                or not any(catalog_url(x["url"]) == catalog_url(request["URL"]) and x["name"] == service for x in catalog)
                 or not re.fullmatch("[A-Za-z0-9]+", keyword)
                 or request["Base"] != "master" or type(link["taskId"]) is not int or link["taskId"] <= 0):
             raise ValueError()
@@ -94,17 +99,17 @@ def link_issue(request, catalog, client, config):
 
 
 def targets(request, catalog):
-    names = {row["url"]: row["name"] for row in catalog}
+    names = {catalog_url(row["url"]): row["name"] for row in catalog}
     rows = {}
     if not all(request.get(k) for k in ("Project", "Issue", "Run", "Node", "Actor", "Attempt")):
         raise ValueError()
     if not 1 <= len(request["Targets"]) <= 20:
         raise ValueError()
     for item in request["Targets"]:
-        name = names[item["URL"]]
+        name = names[catalog_url(item["URL"])]
         branch = item["Branch"]
         if (not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", name)
-                or name != item["URL"].split("/")[-1].rsplit(".git", 1)[0]
+                or name != catalog_url(item["URL"]).split("/")[-1]
                 or name in rows or branch in ("master", "main")
                 or not re.fullmatch(r"[\w][\w./+-]{0,239}", branch)
                 or ".." in branch or not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", item["SHA"])):

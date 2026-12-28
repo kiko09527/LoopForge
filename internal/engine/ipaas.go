@@ -122,13 +122,13 @@ func (e *Engine) deployIssue(ctx context.Context, r domain.Run, wf domain.Workfl
 	}
 	names := map[string]string{}
 	for _, c := range catalog {
-		names[c.URL] = c.Name
+		names[catalogURL(c.URL)] = c.Name
 	}
 	if cfg.Services != "" {
 		available := map[string]bool{}
 		for _, rc := range r.RepositoryContexts() {
 			if !rc.ReadOnly && !rc.AlignOnly {
-				available[names[rc.CloneURL]] = true
+				available[names[catalogURL(rc.CloneURL)]] = true
 			}
 		}
 		for _, service := range strings.Split(cfg.Services, ",") {
@@ -146,20 +146,25 @@ func (e *Engine) deployIssue(ctx context.Context, r domain.Run, wf domain.Workfl
 			continue
 		}
 		repo, ok := e.repo.Repository(rc.RepositoryID)
-		if !ok || repo.ProjectID != project.ID || repo.CloneURL != rc.CloneURL || names[rc.CloneURL] == "" || !allowed[rc.RepositoryID] || !existingDevelopmentBranch(rc) || rc.WorkBranch == repo.DefaultBranch || rc.WorkBranch == repo.IntegrateBranch || rc.WorkspaceDir != "" && !filepath.IsLocal(rc.WorkspaceDir) {
+		if !ok || repo.ProjectID != project.ID || catalogURL(repo.CloneURL) != catalogURL(rc.CloneURL) || names[catalogURL(rc.CloneURL)] == "" || !allowed[rc.RepositoryID] || !existingDevelopmentBranch(rc) || rc.WorkBranch == repo.DefaultBranch || rc.WorkBranch == repo.IntegrateBranch || rc.WorkspaceDir != "" && !filepath.IsLocal(rc.WorkspaceDir) {
 			return "", fmt.Errorf("%s 未通过需求、仓库或开发分支校验", rc.Name)
 		}
-		if !serviceIncluded(cfg.Services, names[rc.CloneURL]) {
-			skipped = append(skipped, names[rc.CloneURL]+"（范围外）")
+		if !serviceIncluded(cfg.Services, names[catalogURL(rc.CloneURL)]) {
+			skipped = append(skipped, names[catalogURL(rc.CloneURL)]+"（范围外）")
 			continue
 		}
 		dir := repositoryWorkspacePath(root, rc)
+		if os.Getenv("LOOPFORGE_IPAAS_LINKS") == "1" && names[catalogURL(rc.CloneURL)] != "member-python" {
+			if err := e.requireLinkedBranch(issue, rc, names[catalogURL(rc.CloneURL)]); err != nil {
+				return "", err
+			}
+		}
 		dirty, err := gitwork.DeploymentChanges(ctx, dir)
 		if err != nil {
 			return "", fmt.Errorf("%s 无法确认变更范围，停止部署", rc.Name)
 		}
 		if !dirty {
-			skipped = append(skipped, names[rc.CloneURL]+"（未变更）")
+			skipped = append(skipped, names[catalogURL(rc.CloneURL)]+"（未变更）")
 			continue
 		}
 		changed = append(changed, rc)
@@ -177,13 +182,13 @@ func (e *Engine) deployIssue(ctx context.Context, r domain.Run, wf domain.Workfl
 			return "", ctx.Err()
 		}
 		dir := repositoryWorkspacePath(root, rc)
-		sha, err := gitwork.PushForDeployment(withRepositoryGit(ctx, rc), dir, rc.CloneURL, rc.WorkBranch, "更新 "+names[rc.CloneURL]+" · "+issue.ID, rc.RequireExistingWorkBranch)
+		sha, err := gitwork.PushForDeployment(withRepositoryGit(ctx, rc), dir, rc.CloneURL, rc.WorkBranch, "更新 "+names[catalogURL(rc.CloneURL)]+" · "+issue.ID, rc.RequireExistingWorkBranch)
 		if err != nil {
 			return report, fmt.Errorf("%s: %w", rc.Name, err)
 		}
-		plan = append(plan, plannedService{names[rc.CloneURL], rc.WorkBranch, sha})
+		plan = append(plan, plannedService{names[catalogURL(rc.CloneURL)], rc.WorkBranch, sha})
 		target := deployTarget{URL: rc.CloneURL, Branch: rc.WorkBranch, SHA: sha}
-		if names[rc.CloneURL] == "member-python" {
+		if names[catalogURL(rc.CloneURL)] == "member-python" {
 			// Send only the committed build inputs, never the checkout, credentials or Compose file.
 			target.Source, err = gitwork.RunOfflineWorkspaceGit(ctx, dir, "archive", "--format=tar", sha, "--", "app", "requirements.txt")
 			if err != nil || len(target.Source) == 0 || len(target.Source) > 16<<20 {
@@ -191,7 +196,7 @@ func (e *Engine) deployIssue(ctx context.Context, r domain.Run, wf domain.Workfl
 			}
 		}
 		req.Targets = append(req.Targets, target)
-		notify(fmt.Sprintf("%s · %s · 已推送 %s", names[rc.CloneURL], rc.WorkBranch, sha))
+		notify(fmt.Sprintf("%s · %s · 已推送 %s", names[catalogURL(rc.CloneURL)], rc.WorkBranch, sha))
 	}
 	if len(req.Targets) > 0 {
 		result, deployErr := deployBatch(ctx, socket, req, &results, notify)

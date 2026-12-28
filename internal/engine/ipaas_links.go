@@ -18,6 +18,12 @@ import (
 	"agentflow/internal/repo"
 )
 
+// Preserve scheme, authority and namespace. Only the optional Git suffix and
+// terminal slash are aliases of a catalog entry.
+func catalogURL(raw string) string {
+	return strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(raw), "/"), ".git")
+}
+
 func managedService(url string) (string, error) {
 	if os.Getenv("LOOPFORGE_IPAAS_LINKS") != "1" || url == "" {
 		return "", nil
@@ -28,7 +34,7 @@ func managedService(url string) (string, error) {
 		return "", errors.New("无法读取 iPaaS 工程清单")
 	}
 	for _, row := range rows {
-		if row.URL == url && row.Name != "member-python" {
+		if catalogURL(row.URL) == catalogURL(url) && row.Name != "member-python" {
 			return row.Name, nil
 		}
 	}
@@ -97,7 +103,7 @@ func (e *Engine) LinkIssue(ctx context.Context, issueID, repositoryID string) (r
 				return empty, err
 			}
 			for _, old := range links[issue.ID] {
-				if old.ProjectID == issue.ProjectID && old.RepositoryID == repositoryID && old.State == "ready" && old.Branch == issue.WorkBranchForRepository(repositoryID) {
+				if linkedBranch(links[issue.ID], issue, repositoryID, service, issue.WorkBranchForRepository(repositoryID), old) {
 					return old, nil
 				}
 			}
@@ -172,4 +178,60 @@ func (e *Engine) createLink(ctx context.Context, v repo.IPaaSLink, title, url, b
 		return link, saveErr
 	}
 	return link, err
+}
+
+// Both receipts must refer to this requirement, service and task.
+func linkedBranch(rows []repo.IPaaSLink, issue domain.Issue, id, service, branch string, b repo.IPaaSLink) bool {
+	if b.ProjectID != issue.ProjectID || b.IssueID != issue.ID || b.RepositoryID != id || b.Service != service || b.State != "ready" || b.BranchID <= 0 || b.TaskID <= 0 || b.Branch != branch || branch == "" {
+		return false
+	}
+	for _, task := range rows {
+		if task.ProjectID == issue.ProjectID && task.IssueID == issue.ID && task.RepositoryID == "" && task.State == "ready" && task.TaskID == b.TaskID && task.Keyword == b.Keyword {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *Engine) requireLinkedBranch(issue domain.Issue, r domain.RepositoryContext, service string) error {
+	rows, err := e.repo.IPaaSLinks([]domain.Issue{issue})
+	if err != nil {
+		return err
+	}
+	for _, b := range rows[issue.ID] {
+		if linkedBranch(rows[issue.ID], issue, r.RepositoryID, service, r.WorkBranch, b) && issue.WorkBranchForRepository(r.RepositoryID) == r.WorkBranch {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s 分支 %q 未关联当前需求的 iPaaS 任务，请先通过 iPaaS 创建并关联分支", service, r.WorkBranch)
+}
+
+// Also guard resumed runs whose repository snapshots predate the link policy.
+func (e *Engine) checkRunBranchLinks(run domain.Run) (bool, error) {
+	ec := run.ExecutionContext
+	if os.Getenv("LOOPFORGE_IPAAS_LINKS") != "1" || ec.ProjectID == "" || ec.IsEvolutionReplay() || ec.IssueID == "" {
+		return false, nil
+	}
+	managed := false
+	for _, rc := range run.RepositoryContexts() {
+		if rc.ReadOnly || rc.AlignOnly {
+			continue
+		}
+		service, err := managedService(rc.CloneURL)
+		if err != nil {
+			return false, err
+		}
+		if service == "" {
+			continue
+		}
+		managed = true
+		issue, ok := e.repo.Issue(ec.IssueID)
+		if !ok || issue.ProjectID != ec.ProjectID || !rc.RequireExistingWorkBranch || rc.CreateNewWorkBranch {
+			return true, fmt.Errorf("%s 未绑定 iPaaS 已有开发分支，请从需求重新派发，不可继续旧运行", service)
+		}
+		if err := e.requireLinkedBranch(issue, rc, service); err != nil {
+			return true, err
+		}
+	}
+	return managed, nil
 }

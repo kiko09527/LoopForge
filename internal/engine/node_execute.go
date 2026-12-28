@@ -773,6 +773,11 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 	if current.UsesConversationWorkspace() {
 		checkoutCtx = runtime.WithSandboxGit(ctx, sb.Unwrap(), gitCredentials)
 	}
+	managedCheckout, guardErr := e.checkRunBranchLinks(current)
+	if guardErr != nil {
+		failNode(guardErr, false)
+		return
+	}
 	repositoryFallback := ""
 	if err := sb.prepareRepositoriesOnce(func() error {
 		if !stagingCheckout {
@@ -786,7 +791,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 		}
 		return nil
 	}); err != nil {
-		if ctx.Err() != nil || errors.Is(err, gitwork.ErrWorkBranchExists) || !firstRepositoryAgent(wf, node) {
+		if ctx.Err() != nil || errors.Is(err, gitwork.ErrWorkBranchExists) || managedCheckout || !firstRepositoryAgent(wf, node) {
 			failNode(err, nodeRejects(node))
 			return
 		}
@@ -1331,6 +1336,7 @@ func (e *Engine) executeNode(ctx context.Context, runID string, wf domain.Workfl
 			if err != nil {
 				failedAction = "human"
 			} else {
+				submitted = reviewDecision(node, submitted)
 				e.updateRun(runID, func(r *domain.Run) {
 					if nr := r.Nodes[node.ID]; nr != nil {
 						copy := *submitted

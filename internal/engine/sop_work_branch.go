@@ -185,9 +185,10 @@ func (e *Engine) assignProjectBranches(ctx context.Context, ec domain.TelemetryC
 			r.WorkBranch = ""
 			continue
 		}
-		if r.AlignOnly || r.RequireExistingWorkBranch || (ec.ParentRunID != "" && r.WorkBranch != "") {
+		if r.AlignOnly {
 			continue
 		}
+		existing := r.RequireExistingWorkBranch || (ec.ParentRunID != "" && r.WorkBranch != "")
 		service, err := managedService(r.CloneURL)
 		if err != nil {
 			return err
@@ -200,6 +201,18 @@ func (e *Engine) assignProjectBranches(ctx context.Context, ec domain.TelemetryC
 			if !ok || issue.ProjectID != ec.ProjectID {
 				return errors.New("需求不属于该项目")
 			}
+			def, found := e.repo.Repository(r.RepositoryID)
+			if !found || def.ProjectID != ec.ProjectID || catalogURL(def.CloneURL) != catalogURL(r.CloneURL) {
+				return fmt.Errorf("%s 工程地址与项目配置不一致", service)
+			}
+			if existing {
+				if err := e.requireLinkedBranch(issue, *r, service); err != nil {
+					return err
+				}
+				r.RequireExistingWorkBranch = true
+				r.CreateNewWorkBranch = false
+				continue
+			}
 			link, err := e.LinkIssue(ctx, ec.IssueID, r.RepositoryID)
 			if err != nil {
 				return fmt.Errorf("%s 关联 iPaaS 失败: %w", service, err)
@@ -207,6 +220,9 @@ func (e *Engine) assignProjectBranches(ctx context.Context, ec domain.TelemetryC
 			r.WorkBranch = link.Branch
 			r.CreateNewWorkBranch = false
 			r.RequireExistingWorkBranch = true
+			continue
+		}
+		if existing {
 			continue
 		}
 		if login == "" {

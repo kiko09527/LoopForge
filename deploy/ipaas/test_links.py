@@ -14,6 +14,12 @@ class Links(unittest.TestCase):
         self.assertEqual(bridge.link_issue(req, catalog, c, {})["ID"], 2)
         c.request.assert_called_once_with("/v2/demo/branch", dict(
             category="Feature", tasks=[1], base="master", keyword="p1111"))
+        req["URL"] = "test.git/"
+        self.assertEqual(bridge.link_issue(req, catalog, c, {})["ID"], 2)
+        req["URL"] = "other/test.git"
+        with self.assertRaises(ValueError):
+            bridge.link_issue(req, catalog, c, {})
+        req["URL"] = "test"
         req["Base"] = "other"
         with self.assertRaises(ValueError):
             bridge.link_issue(req, catalog, c, {})

@@ -1,0 +1,17 @@
+# Build on the sandbox daemon with the currently installed runtime as BASE.
+# Place the vendor's Linux x64 Corretto 8 and Apache Maven tarballs in the
+# build context. The checksums pin the same inputs used for offline builds.
+ARG BASE
+FROM ${BASE}
+COPY corretto.tar.gz apache.tar.gz /tmp/java-tools/
+RUN set -eu; cd /tmp/java-tools; \
+    echo '7bc25b00ce9372505168791a56dd6b9452294297502c6ed50137fe2e0700e542  corretto.tar.gz' | sha256sum -c -; \
+    echo '4b7195b6a4f5c81af4c0212677a32ee8143643401bc6e1e8412e6b06ea82beac  apache.tar.gz' | sha256sum -c -; \
+    tar -C /opt -xzf corretto.tar.gz; tar -C /opt -xzf apache.tar.gz; \
+    rm -f corretto.tar.gz apache.tar.gz
+ENV JAVA_HOME=/opt/amazon-corretto-8.514.01.1-linux-x64 MAVEN_HOME=/opt/apache-maven-3.9.11
+ENV PATH="${JAVA_HOME}/bin:${MAVEN_HOME}/bin:${PATH}"
+RUN ln -s "$JAVA_HOME/bin/java" /usr/local/bin/java && \
+    ln -s "$JAVA_HOME/bin/javac" /usr/local/bin/javac && \
+    ln -s "$MAVEN_HOME/bin/mvn" /usr/local/bin/mvn && \
+    sh -lc 'java -version && javac -version && mvn -version'
