@@ -27,7 +27,7 @@ func gitPolicyConfig(workspace, guestPath string, credentials RunCredentials) (s
 	if project := credentials.GitBranchProject; project != "" {
 		owner := credentials.GitBranchOwner
 		scope := "-" + owner + "-" + project
-		if owner == "" || strings.Contains(scope, "/") || !domain.ValidNewWorkBranchName("Feature-x"+scope+"1000") {
+		if owner == "" || strings.Contains(scope, "/") || !domain.ValidNewWorkBranchName("Feature-x"+scope+"20060102") {
 			return "", fmt.Errorf("缺少合法的项目 ID 或用户登录名")
 		}
 		config += fmt.Sprintf("\tscope = %s\n[alias]\n\tlf-branch = %s\n", strconv.Quote(scope), strconv.Quote("!sh \"$(git config --system core.hooksPath)/lf-branch\""))
@@ -62,13 +62,12 @@ prefix() {
     exit 1
   fi
   stem="Feature-$repo$scope"
-  git check-ref-format --branch "${stem}1000" >/dev/null
+  today=$(TZ=CST-8 date +%Y%m%d)
+  git check-ref-format --branch "${stem}$today" >/dev/null
 }
 check_name() {
-  case "$1" in
-    "refs/heads/$stem"[1-9][0-9][0-9][0-9]) return;;
-  esac
-  echo "新分支必须为 $stem 加四位数字，请使用 git lf-branch" >&2
+  [ "$1" = "refs/heads/$stem$today" ] && return 0
+  echo "新分支必须为 $stem 加北京时间当天日期 $today，请使用 git lf-branch" >&2
   exit 1
 }
 `
@@ -79,20 +78,13 @@ set -eu
 prefix "$(git remote get-url origin)"
 [ "$#" -le 1 ] || exit 1
 base=$(git rev-parse --verify --end-of-options "${1:-HEAD}^{commit}")
-attempt=0
-while [ "$attempt" -lt 10 ]; do
-  attempt=$((attempt+1))
-  num=$(od -An -N2 -tu2 /dev/urandom | tr -d ' ')
-  [ "$num" -lt 63000 ] || continue
-  branch="$stem$((1000+num%9000))"
-  git show-ref --verify --quiet "refs/heads/$branch" && continue
-  git show-ref --verify --quiet "refs/remotes/origin/$branch" && continue
-  git checkout -b "$branch" "$base"
-  echo "$branch"
-  exit 0
-done
-echo "未能分配新分支，请稍后重试" >&2
-exit 1
+branch="$stem$today"
+if git show-ref --verify --quiet "refs/heads/$branch" || git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+  echo "当日分支 $branch 已存在，禁止重复创建" >&2
+  exit 1
+fi
+git checkout -b "$branch" "$base"
+echo "$branch"
 `
 
 // Allow initial local materialization by git clone, but never advance,

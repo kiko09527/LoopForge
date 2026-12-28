@@ -2,11 +2,9 @@ package engine
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"net"
 	"os"
 	"regexp"
@@ -110,16 +108,12 @@ func (e *Engine) LinkIssue(ctx context.Context, issueID, repositoryID string) (r
 			return empty, errors.New("已指定已有分支，请先核对原关联，不覆盖已有分支")
 		}
 	}
-	n, err := rand.Int(rand.Reader, big.NewInt(9000))
-	if err != nil {
-		return empty, err
-	}
-	keyword := regexp.MustCompile("[^a-zA-Z0-9]").ReplaceAllString(issue.ProjectID, "") + fmt.Sprint(n.Int64()+1000)
+	keyword := branchProjectKey(issue.ProjectID) + projectBranchDate(time.Now())
 	task, err := e.createLink(ctx, repo.IPaaSLink{ProjectID: issue.ProjectID, IssueID: issue.ID, Keyword: keyword}, issue.Title, "", "")
 	if err != nil || repositoryID == "" {
 		return task, err
 	}
-	branch, err := e.createLink(ctx, repo.IPaaSLink{ProjectID: issue.ProjectID, IssueID: issue.ID, RepositoryID: repositoryID, Service: service, Keyword: task.Keyword, TaskID: task.TaskID}, "", def.CloneURL, def.DefaultBranch)
+	branch, err := e.createLink(ctx, repo.IPaaSLink{ProjectID: issue.ProjectID, IssueID: issue.ID, RepositoryID: repositoryID, Service: service, Keyword: keyword, TaskID: task.TaskID}, "", def.CloneURL, def.DefaultBranch)
 	if err != nil {
 		return branch, err
 	}
@@ -180,13 +174,30 @@ func (e *Engine) createLink(ctx context.Context, v repo.IPaaSLink, title, url, b
 	return link, err
 }
 
+var nonAlphanumeric = regexp.MustCompile("[^a-zA-Z0-9]")
+
+func branchProjectKey(id string) string {
+	return nonAlphanumeric.ReplaceAllString(id, "")
+}
+
+// A task can predate its branch. Keep existing receipts valid and verify
+// the project and date on branches added to an older task.
+func matchesBranchKeyword(task, branch repo.IPaaSLink) bool {
+	if task.Keyword == branch.Keyword {
+		return true
+	}
+	date, ok := strings.CutPrefix(branch.Keyword, branchProjectKey(task.ProjectID))
+	_, err := time.Parse("20060102", date)
+	return ok && err == nil && strings.HasSuffix(branch.Branch, "-"+branch.Keyword)
+}
+
 // Both receipts must refer to this requirement, service and task.
 func linkedBranch(rows []repo.IPaaSLink, issue domain.Issue, id, service, branch string, b repo.IPaaSLink) bool {
 	if b.ProjectID != issue.ProjectID || b.IssueID != issue.ID || b.RepositoryID != id || b.Service != service || b.State != "ready" || b.BranchID <= 0 || b.TaskID <= 0 || b.Branch != branch || branch == "" {
 		return false
 	}
 	for _, task := range rows {
-		if task.ProjectID == issue.ProjectID && task.IssueID == issue.ID && task.RepositoryID == "" && task.State == "ready" && task.TaskID == b.TaskID && task.Keyword == b.Keyword {
+		if task.ProjectID == issue.ProjectID && task.IssueID == issue.ID && task.RepositoryID == "" && task.State == "ready" && task.TaskID == b.TaskID && matchesBranchKeyword(task, b) {
 			return true
 		}
 	}

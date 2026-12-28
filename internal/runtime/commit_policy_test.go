@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCommitPolicyWorkspaceGit(t *testing.T) {
@@ -125,13 +126,14 @@ func TestProjectBranchWorkspaceGit(t *testing.T) {
 	if err := bindWorkspaceGitEnvironment(context.Background(), nil, dir, env, RunCredentials{GitBranchOwner: "ddzhao", GitBranchProject: "MPROJ", GitUserName: "Test", GitUserEmail: "test@example.com"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"manual", "Feature-fund-other-MPROJ1234", "Feature-ump-ddzhao-MPROJ1234", "Feature-fund-ddzhao-MPROJ12345", "Feature-fund-ddzhao-X1234", "master"} {
+	for _, bad := range []string{"manual", "Feature-fund-ddzhao-MPROJ1234", "Feature-fund-ddzhao-MPROJ20000101", "Feature-fund-other-MPROJ1234", "Feature-ump-ddzhao-MPROJ1234", "Feature-fund-ddzhao-MPROJ12345", "Feature-fund-ddzhao-X1234", "master"} {
 		run(false, "branch", bad)
 		run(false, "push", "origin", "HEAD:refs/heads/"+bad)
 	}
 	run(true, "lf-branch", "legacy")
+	run(false, "lf-branch", "legacy")
 	branch := run(true, "branch", "--show-current")
-	if !regexp.MustCompile("^Feature-fund-ddzhao-MPROJ[1-9][0-9]{3}$").MatchString(branch) {
+	if branch != "Feature-fund-ddzhao-MPROJ"+time.Now().UTC().Add(8*time.Hour).Format("20060102") {
 		t.Fatal(branch)
 	}
 	run(true, "commit", "--allow-empty", "-m", "test")

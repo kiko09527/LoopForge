@@ -112,7 +112,7 @@ func TestIPaaSChat(t *testing.T) {
 		}
 	}
 	r = chat("second", "给 demo 创建分支", "auto")
-	if !strings.Contains(r.Message, "Feature-demo-") || len(h.repo.ProjectIssues("workbench")) != 2 {
+	if !strings.Contains(r.Message, "当日分支名已被其他需求占用") || len(h.repo.ProjectIssues("workbench")) != 2 {
 		t.Fatalf("%+v", r)
 	}
 }

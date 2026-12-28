@@ -2,6 +2,7 @@ package engine
 
 import (
 	"agentflow/internal/domain"
+	"agentflow/internal/repo"
 	"context"
 	"encoding/json"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestIPaaSBranchReusesTask(t *testing.T) {
@@ -77,7 +79,7 @@ func TestIPaaSBranchReusesTask(t *testing.T) {
 	}
 	for _, id := range []string{"one", "", "one", "two", "two"} {
 		v, err := e.LinkIssue(context.Background(), issue.ID, id)
-		if err != nil || v.TaskID != 45 {
+		if err != nil || v.TaskID != 45 || v.Keyword != "platform"+projectBranchDate(time.Now()) {
 			t.Fatalf("%+v %v", v, err)
 		}
 	}
@@ -119,5 +121,21 @@ func TestIPaaSBranchReusesTask(t *testing.T) {
 	}
 	if calls.Load() != 3 {
 		t.Fatal("duplicate API call")
+	}
+}
+
+func TestIPaaSBranchDateReservations(t *testing.T) {
+	_, s := retryEngine(t)
+	task := repo.IPaaSLink{ProjectID: "platform", Keyword: "platform1234"}
+	b := repo.IPaaSLink{ProjectID: "platform", IssueID: "a", RepositoryID: "one", Service: "one", Keyword: "platform20261228", Branch: "Feature-one-user-platform20261228"}
+	if !matchesBranchKeyword(task, b) || branchProjectKey("proj-vcs0") != "projvcs0" {
+		t.Fatal("older task must support a new dated branch")
+	}
+	if _, ok, err := s.ClaimIPaaSLink(b); err != nil || !ok {
+		t.Fatal(err)
+	}
+	b.IssueID = "b"
+	if _, ok, err := s.ClaimIPaaSLink(b); err == nil || ok {
+		t.Fatal("duplicate branch reserved")
 	}
 }

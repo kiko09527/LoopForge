@@ -2,10 +2,8 @@ package engine
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
-	"math/big"
 	"path"
 	"strings"
 	"sync"
@@ -179,6 +177,7 @@ func (e *Engine) generateSOPWorkBranch(ctx context.Context, request SOPWorkBranc
 // Project runs take precedence over legacy per-repository naming settings.
 func (e *Engine) assignProjectBranches(ctx context.Context, ec domain.TelemetryContext, repos []domain.RepositoryContext) error {
 	var login string
+	date := projectBranchDate(time.Now())
 	for i := range repos {
 		r := &repos[i]
 		if r.ReadOnly {
@@ -239,25 +238,19 @@ func (e *Engine) assignProjectBranches(ctx context.Context, ec domain.TelemetryC
 			name = r.RepositoryID
 		}
 		prefix := "Feature-" + name + "-" + login + "-" + ec.ProjectID
-		if name == "" || strings.Contains(prefix, "/") || !domain.ValidNewWorkBranchName(prefix+"1000") || len(prefix) > 251 {
+		branch := prefix + date
+		if name == "" || strings.Contains(branch, "/") || !domain.ValidNewWorkBranchName(branch) || len(branch) > 255 {
 			return fmt.Errorf("工程 %q 的工程名、登录名或项目 ID 无法组成合法分支名", name)
 		}
-		for attempt := 0; ; attempt++ {
-			n, err := rand.Int(rand.Reader, big.NewInt(9000))
-			if err != nil {
-				return err
-			}
-			branch := fmt.Sprintf("%s%d", prefix, 1000+n.Int64())
-			if err := e.checkSOPWorkBranchCollision(ctx, ec.ResponsibleUserID, *r, branch); err != nil {
-				if attempt < 4 && errors.Is(err, gitwork.ErrWorkBranchExists) {
-					continue
-				}
-				return err
-			}
-			r.WorkBranch = branch
-			r.CreateNewWorkBranch = true
-			break
+		if err := e.checkSOPWorkBranchCollision(ctx, ec.ResponsibleUserID, *r, branch); err != nil {
+			return fmt.Errorf("当日分支 %s 已存在，禁止重复创建: %w", branch, err)
 		}
+		r.WorkBranch = branch
+		r.CreateNewWorkBranch = true
 	}
 	return nil
+}
+
+func projectBranchDate(now time.Time) string {
+	return now.In(time.FixedZone("UTC+8", 8*60*60)).Format("20060102")
 }

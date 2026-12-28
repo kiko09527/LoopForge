@@ -4,6 +4,7 @@ import (
 	"agentflow/internal/domain"
 	"errors"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"time"
 )
 
@@ -47,17 +48,44 @@ func (r *IssuesRepo) IPaaSLinks(issues []domain.Issue) (map[string][]IPaaSLink, 
 // Commit the reservation before any POST. A crash after sending cannot safely
 // be distinguished from a successful write without a response.
 func (r *IssuesRepo) ClaimIPaaSLink(v IPaaSLink) (IPaaSLink, bool, error) {
+	if v.RepositoryID == "" {
+		return claimLink(r.DB, v)
+	}
+	// Serialize reservations for the shared iPaaS account before sending
+	// any POST. The transaction never spans a network request.
+	var link IPaaSLink
+	var claimed bool
+	err := r.DB.Transaction(func(tx *gorm.DB) error {
+		var project projectRow
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Take(&project, "id = ?", v.ProjectID).Error; err != nil {
+			return err
+		}
+		var conflicts int64
+		if err := tx.Model(&IPaaSLink{}).Where("project_id=? AND issue_id<>? AND service=? AND keyword=? AND state<>?", v.ProjectID, v.IssueID, v.Service, v.Keyword, "rejected").Count(&conflicts).Error; err != nil {
+			return err
+		}
+		if conflicts > 0 {
+			return errors.New("该工程当日分支名已被其他需求占用，请核对需求，禁止重复创建")
+		}
+		var err error
+		link, claimed, err = claimLink(tx, v)
+		return err
+	})
+	return link, claimed && err == nil, err
+}
+
+func claimLink(db *gorm.DB, v IPaaSLink) (IPaaSLink, bool, error) {
 	v.State = "pending"
 	key := "project_id=? AND issue_id=? AND repository_id=?"
 	args := []any{v.ProjectID, v.IssueID, v.RepositoryID}
 	var prev IPaaSLink
-	err := r.DB.Where(key, args...).Take(&prev).Error
+	err := db.Where(key, args...).Take(&prev).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		err = r.DB.Create(&v).Error
+		err = db.Create(&v).Error
 		if err == nil {
 			return v, true, nil
 		}
-		if r.DB.Where(key, args...).Take(&prev).Error != nil {
+		if db.Where(key, args...).Take(&prev).Error != nil {
 			return v, false, err
 		}
 	} else if err != nil {
@@ -70,12 +98,12 @@ func (r *IssuesRepo) ClaimIPaaSLink(v IPaaSLink) (IPaaSLink, bool, error) {
 		return prev, false, nil
 	}
 	if prev.State == "rejected" {
-		x := r.DB.Model(&prev).Where(key, args...).Where("state = ?", "rejected").Update("state", "pending")
+		x := db.Model(&prev).Where(key, args...).Where("state = ?", "rejected").Updates(map[string]any{"state": "pending", "keyword": v.Keyword})
 		if x.Error != nil {
 			return prev, false, x.Error
 		}
 		if x.RowsAffected == 1 {
-			prev.State = "pending"
+			prev.State, prev.Keyword = "pending", v.Keyword
 			return prev, true, nil
 		}
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +62,7 @@ func TestSOPWorkBranchNamingOverridesManualAndAI(t *testing.T) {
 		return "", nil
 	}
 	r, err := e.StartWithRepositoriesContext(wf.ID, "test", []domain.RepositoryContext{{RepositoryID: repository.ID, Name: repository.Name, CloneURL: remote, BaseBranch: "main", WorkBranch: "manual", CreateNewWorkBranch: true}}, domain.TelemetryContext{ProjectID: repository.ProjectID, ResponsibleUserID: 1})
-	if err != nil || !regexp.MustCompile(`^Feature-origin-demo-owner-platform[1-9][0-9]{3}$`).MatchString(r.Repository.WorkBranch) || !r.Repository.CreateNewWorkBranch {
+	if err != nil || r.Repository.WorkBranch != "Feature-origin-demo-owner-platform"+projectBranchDate(time.Now()) || !r.Repository.CreateNewWorkBranch {
 		t.Fatalf("%+v %v", r.Repository, err)
 	}
 	workspace := t.TempDir()
@@ -130,7 +129,7 @@ func TestProjectWorkBranches(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, r := range repos[:2] {
-		if !regexp.MustCompile("^Feature-" + r.Name + "-demo-owner-MPROJ[1-9][0-9]{3}$").MatchString(r.WorkBranch) {
+		if r.WorkBranch != "Feature-"+r.Name+"-demo-owner-MPROJ"+projectBranchDate(time.Now()) {
 			t.Fatal(r)
 		}
 	}
@@ -140,5 +139,12 @@ func TestProjectWorkBranches(t *testing.T) {
 	ec.ResponsibleUserID = 0
 	if e.assignProjectBranches(context.Background(), ec, repos) == nil {
 		t.Fatal("missing user")
+	}
+}
+
+func TestProjectBranchDate(t *testing.T) {
+	midnight := time.Date(2026, 12, 27, 16, 0, 0, 0, time.UTC)
+	if projectBranchDate(midnight) != "20261228" || projectBranchDate(midnight.Add(-time.Second)) != "20261227" {
+		t.Fatal("expected Beijing calendar date")
 	}
 }
