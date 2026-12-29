@@ -176,8 +176,7 @@ func (h *browserHandlers) devServerRun(c *gin.Context, runID string) (domain.Run
 		devServerFail(c, http.StatusUnauthorized, "请先登录平台", false)
 		return domain.Run{}, false
 	}
-	_, port, _, _, _ := parseDevServerPath(r.URL.EscapedPath())
-	if !h.canControl(r, run, user.ID) || (run.IsWorkspace() && (port == 8090 || port == 8085) && run.ExecutionContext.ResponsibleUserID != user.ID) {
+	if !h.canControl(r, run, user.ID) {
 		devServerFail(c, http.StatusForbidden, "无权访问该任务的开发服务器", false)
 		return domain.Run{}, false
 	}

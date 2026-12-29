@@ -39,10 +39,16 @@ type devApp struct {
 	Remote     string `json:"-"`
 }
 type devKey struct {
-	User                          int64
-	Project, Issue, Session, Name string
+	Project, Issue, Name string
+}
+
+// Keep the workspace binding separate from the member authorizing Git operations.
+type devSource struct {
+	Owner, User int64
+	Session     string
 }
 type devInstance struct {
+	source  devSource
 	Run     string    `json:"run"`
 	Branch  string    `json:"branch"`
 	Dir     string    `json:"dir"`
@@ -134,8 +140,8 @@ func (h *devEnvironmentHandlers) handle(c *gin.Context) {
 	}
 	id := c.Param("id")
 	owner, _, err := h.conversationScope(c, id, "", "", user.ID)
-	if err != nil || owner != user.ID {
-		c.JSON(403, gin.H{"error": "请在自己的对话中关联同一需求，使用独立环境"})
+	if err != nil {
+		c.JSON(403, gin.H{"error": "无权访问该项目对话"})
 		return
 	}
 	conv, ok := h.repo.AssistantSession(owner, id)
@@ -154,7 +160,7 @@ func (h *devEnvironmentHandlers) handle(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	key := devKey{User: user.ID, Project: issue.ProjectID, Issue: issue.ID, Session: id}
+	key := devKey{Project: issue.ProjectID, Issue: issue.ID}
 	if c.Request.Method == "GET" {
 		if name := c.Query("name"); name != "" {
 			for _, a := range apps {
@@ -182,10 +188,19 @@ func (h *devEnvironmentHandlers) handle(c *gin.Context) {
 			}
 			if v.Run != "" && v.Status != "starting" && v.Status != "stopping" {
 				run, found := h.repo.RunState(v.Run)
-				if !found || !run.LiveWorkspace() || run.ID != conv.WorkspaceRunID || run.ExecutionContext.ResponsibleUserID != user.ID || !run.WorkspaceCleanedAt.IsZero() {
+				if !found || !run.LiveWorkspace() || !h.bound(key, v, run) || !run.WorkspaceCleanedAt.IsZero() {
 					v.Status = "expired"
 				} else if root, reason := h.engine.LocalRunWorkspace(run); reason == "" {
 					readDevState(root, app.Name, &v, c.Query("log") == app.Name, user)
+					if v.Log != "" {
+						for _, uid := range []int64{v.source.User, v.source.Owner, run.ExecutionContext.ResponsibleUserID} {
+							if uid > 0 && uid != user.ID {
+								if u, ok := h.repo.User(uid); ok {
+									v.Log = redactAgentToolResult(v.Log, u)
+								}
+							}
+						}
+					}
 					if v.Error != "" {
 						v.Status = "error"
 					}
@@ -213,7 +228,7 @@ func (h *devEnvironmentHandlers) handle(c *gin.Context) {
 		return
 	}
 	stop := body.Operation == "stop"
-	if !stop && (app.Repository == "" || !domain.ValidNewWorkBranchName(body.Branch) || issue.Completed() || conv.RunID != "" || conv.Execution().RunnerID != "") {
+	if !stop && (app.Repository == "" || !domain.ValidNewWorkBranchName(body.Branch) || issue.Completed()) {
 		c.JSON(409, gin.H{"error": "请选择有效分支，并使用未完成需求的云端普通对话"})
 		return
 	}
@@ -229,24 +244,30 @@ func (h *devEnvironmentHandlers) handle(c *gin.Context) {
 		c.JSON(200, gin.H{})
 		return
 	}
+	source := devSource{Owner: owner, Session: id, User: user.ID}
+	if old.Run != "" {
+		source = old.source
+		if !stop {
+			source.User = user.ID
+		}
+	} else if !stop && (conv.RunID != "" || conv.Execution().RunnerID != "") {
+		h.mu.Unlock()
+		c.JSON(409, gin.H{"error": "请使用云端普通对话启动开发环境"})
+		return
+	}
 	if !stop {
 		users, total := 0, 0
 		for k, v := range h.instances {
 			if k == key || (v.Error != "" && v.Run == "") {
 				continue
 			}
-			if k.User == key.User && k.Project == key.Project && k.Issue == key.Issue && k.Name == key.Name {
-				h.mu.Unlock()
-				c.JSON(409, gin.H{"error": "当前需求的该工程已在你的其他会话启动，请回原会话预览或停止"})
-				return
-			}
-			if k.Session == id && k.Issue != key.Issue {
+			if v.source.Session == source.Session && v.source.Owner == source.Owner && (k.Issue != key.Issue || k.Project != key.Project) {
 				h.mu.Unlock()
 				c.JSON(409, gin.H{"error": "此会话仍有其他需求的环境，请使用新对话"})
 				return
 			}
 			total++
-			if k.User == user.ID {
+			if v.source.User == user.ID {
 				users++
 			}
 		}
@@ -257,6 +278,7 @@ func (h *devEnvironmentHandlers) handle(c *gin.Context) {
 		}
 	}
 	v := old
+	v.source = source
 	if stop {
 		v.Status = "stopping"
 	} else {
@@ -267,8 +289,13 @@ func (h *devEnvironmentHandlers) handle(c *gin.Context) {
 	v.Last = time.Now()
 	h.instances[key] = v
 	h.mu.Unlock()
-	go h.execute(key, user, app, old, body.Branch, stop)
+	go h.execute(key, source, user, app, old, body.Branch, stop)
 	c.JSON(202, gin.H{"status": v.Status})
+}
+
+func (h *devEnvironmentHandlers) bound(k devKey, v devInstance, run domain.Run) bool {
+	conv, ok := h.repo.AssistantSession(v.source.Owner, v.source.Session)
+	return ok && conv.ProjectID == k.Project && conv.IssueID == k.Issue && conv.WorkspaceRunID == v.Run && run.ID == v.Run && run.IsWorkspace() && conversationMayBind(conv, run, k.Project)
 }
 
 func readDevState(root, name string, v *devInstance, logs bool, user domain.User) {
@@ -314,8 +341,8 @@ func readDevState(root, name string, v *devInstance, logs bool, user domain.User
 	}
 }
 
-func (h *devEnvironmentHandlers) execute(k devKey, user domain.User, a devApp, old devInstance, branch string, stop bool) {
-	lock := &h.locks[sha256.Sum256([]byte(k.Session))[0]%32]
+func (h *devEnvironmentHandlers) execute(k devKey, source devSource, user domain.User, a devApp, old devInstance, branch string, stop bool) {
+	lock := &h.locks[sha256.Sum256([]byte(source.Session))[0]%32]
 	lock.Lock()
 	defer lock.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
@@ -333,16 +360,16 @@ func (h *devEnvironmentHandlers) execute(k devKey, user domain.User, a devApp, o
 			h.instances[k] = old
 			return
 		}
-		h.instances[k] = devInstance{Branch: branch, Status: "error", Error: err.Error(), Last: time.Now()}
+		h.instances[k] = devInstance{source: source, Branch: branch, Status: "error", Error: err.Error(), Last: time.Now()}
 	}()
-	conv, ok := h.repo.AssistantSession(k.User, k.Session)
-	if !stop && (!ok || conv.ProjectID != k.Project || conv.IssueID != k.Issue) {
+	conv, ok := h.repo.AssistantSession(source.Owner, source.Session)
+	if !stop && (!ok || conv.ProjectID != k.Project || conv.IssueID != k.Issue || conv.RunID != "" || conv.Execution().RunnerID != "" || (old.Run != "" && conv.WorkspaceRunID != old.Run)) {
 		err = errors.New("需求已变更")
 		return
 	}
 	var list []string
 	if !stop {
-		ctx, list, err = h.branches(ctx, k.User, a)
+		ctx, list, err = h.branches(ctx, source.User, a)
 		if err != nil {
 			return
 		}
@@ -352,7 +379,7 @@ func (h *devEnvironmentHandlers) execute(k devKey, user domain.User, a devApp, o
 		}
 	}
 	if old.Run != "" {
-		if r, ok := h.repo.RunState(old.Run); ok && r.ExecutionContext.ResponsibleUserID == k.User && r.WorkspaceCleanedAt.IsZero() && r.LiveWorkspace() {
+		if r, ok := h.repo.RunState(old.Run); ok && r.IsWorkspace() && !r.IsPersonalWorkspace() && r.ExecutionContext.ProjectID == k.Project && r.WorkspaceCleanedAt.IsZero() && r.LiveWorkspace() {
 			_, e := h.engine.WorkspacePreviewService(ctx, r, domain.WorkspacePreviewServiceRequest{Name: old.Service, Operation: "stop"})
 			if e != nil {
 				err = errors.New("停止失败，请检查工作区后重试")
@@ -369,7 +396,7 @@ func (h *devEnvironmentHandlers) execute(k devKey, user domain.User, a devApp, o
 	}
 	if conv.WorkspaceRunID == "" {
 		gateway := agentToolGateway{deps: h.deps}
-		s := &AgentToolSession{User: user, UserID: k.User, ChatOwnerID: k.User, ChatSessionID: k.Session, ProjectID: k.Project, SandboxProfileID: conv.SandboxProfileID}
+		s := &AgentToolSession{User: user, UserID: source.User, ChatOwnerID: source.Owner, ChatSessionID: source.Session, ProjectID: k.Project, SandboxProfileID: conv.SandboxProfileID}
 		b, e := gateway.bindConversationWorkspace(ctx, s, workspaceOpenChoice{SandboxID: repo.GenericDockerSandboxID})
 		if e != nil {
 			err = errors.New("工作区创建失败，请检查云端 Docker 沙箱")
@@ -378,8 +405,8 @@ func (h *devEnvironmentHandlers) execute(k devKey, user domain.User, a devApp, o
 		conv.WorkspaceRunID = b.Run.ID
 	}
 	run, found := h.repo.RunState(conv.WorkspaceRunID)
-	if !found || !run.IsWorkspace() || run.CancelRequested || !conversationMayBind(conv, run, k.Project) || run.ExecutionContext.ResponsibleUserID != k.User || h.engine.RunUsesNativeSandbox(run) {
-		err = errors.New("需要本人对话的 Docker 工作区，请检查执行环境")
+	if !found || !run.IsWorkspace() || run.CancelRequested || !conversationMayBind(conv, run, k.Project) || h.engine.RunUsesNativeSandbox(run) {
+		err = errors.New("需要项目对话的 Docker 工作区，请检查执行环境")
 		return
 	}
 	turn := newAssistantWorkspaceTurn(h.engine, cancel)
@@ -399,8 +426,8 @@ func (h *devEnvironmentHandlers) execute(k devKey, user domain.User, a devApp, o
 		err = e
 		return
 	}
-	conv, ok = h.repo.AssistantSession(k.User, k.Session)
-	if !ok || conv.IssueID != k.Issue || conv.WorkspaceRunID != run.ID {
+	conv, ok = h.repo.AssistantSession(source.Owner, source.Session)
+	if !ok || conv.ProjectID != k.Project || conv.IssueID != k.Issue || conv.WorkspaceRunID != run.ID {
 		err = errors.New("需求或工作区已切换")
 		return
 	}
@@ -418,7 +445,7 @@ func (h *devEnvironmentHandlers) execute(k devKey, user domain.User, a devApp, o
 		return
 	}
 	h.mu.Lock()
-	h.instances[k] = devInstance{Status: "building", Run: run.ID, Branch: branch, Dir: dir, Service: service, Last: time.Now()}
+	h.instances[k] = devInstance{source: source, Status: "building", Run: run.ID, Branch: branch, Dir: dir, Service: service, Last: time.Now()}
 	h.mu.Unlock()
 }
 
@@ -505,14 +532,13 @@ func (h *devEnvironmentHandlers) sweep(ctx context.Context) {
 							continue
 						}
 					}
-					conv, ok := h.repo.AssistantSession(k.User, k.Session)
-					if !ok || conv.WorkspaceRunID != v.Run || conv.IssueID != k.Issue || conv.ProjectID != k.Project {
+					if !h.bound(k, v, run) {
 						h.mu.Lock()
 						if h.instances[k] == v {
 							old := v
 							v.Status = "stopping"
 							h.instances[k] = v
-							go h.execute(k, domain.User{}, devApp{}, old, "", true)
+							go h.execute(k, old.source, domain.User{}, devApp{}, old, "", true)
 						}
 						h.mu.Unlock()
 					}

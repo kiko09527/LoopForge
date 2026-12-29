@@ -11,9 +11,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDevEnvironment(t *testing.T) {
+	t.Setenv("AGENTFLOW_AUTH_REQUIRED", "true")
 	h, u := workbenchFixture(t)
 	d := &devEnvironmentHandlers{assistantHandlers: h, instances: map[devKey]devInstance{}}
 	dir := t.TempDir()
@@ -34,9 +36,10 @@ func TestDevEnvironment(t *testing.T) {
 	if err := h.repo.PutAssistantSession(u.ID, domain.AssistantSession{ID: "chat-demo", ProjectID: "workbench", IssueID: issue.ID}); err != nil {
 		t.Fatal(err)
 	}
+	actor, session := u, "chat-demo"
 	call := func(method, body string, code int) string {
-		c, r := workbenchContext(u, method, "/api/assistant/sessions/chat-demo/dev-environment", bytes.NewBufferString(body))
-		c.Params = gin.Params{{Key: "id", Value: "chat-demo"}}
+		c, r := workbenchContext(actor, method, "/api/assistant/sessions/"+session+"/dev-environment", bytes.NewBufferString(body))
+		c.Params = gin.Params{{Key: "id", Value: session}}
 		d.handle(c)
 		if r.Code != code {
 			t.Fatalf("%d %s", r.Code, r.Body.String())
@@ -50,11 +53,108 @@ func TestDevEnvironment(t *testing.T) {
 	call("POST", `{"issue":"other","name":"scrm-system","operation":"start","branch":"master"}`, 409)
 	call("POST", `{"issue":"need1","name":"scrm-system","operation":"start","branch":"--upload-pack"}`, 409)
 	call("POST", `{"issue":"need1","name":"benefit-app","operation":"start","branch":"master"}`, 409)
-	for i := range 5 {
-		d.instances[devKey{User: u.ID + int64(i) + 1, Project: "workbench", Issue: "need1", Session: "chat-demo", Name: "scrm-system"}] = devInstance{Branch: "other-private"}
+	newUser := func(login string) domain.User {
+		if err := h.repo.PutUser(domain.User{LoginName: login}); err != nil {
+			t.Fatal(err)
+		}
+		user, _ := h.repo.UserByLoginName(login)
+		return user
 	}
-	if strings.Contains(call("GET", "", 200), "other-private") {
-		t.Fatal("leaked another user")
+	member, outsider, viewer := newUser("member"), newUser("outside"), newUser("viewer")
+	project, _ := h.repo.Project(issue.ProjectID)
+	project.Members = []domain.ProjectMember{{UserID: member.ID, Role: "member"}, {UserID: viewer.ID, Role: "viewer"}}
+	if err := h.repo.PutProject(project); err != nil {
+		t.Fatal(err)
+	}
+	key := devKey{Project: project.ID, Issue: issue.ID, Name: "scrm-system"}
+	d.instances[key] = devInstance{source: devSource{Owner: u.ID, User: u.ID, Session: session}, Branch: "shared-branch", Status: "ready"}
+	actor = member
+	if !strings.Contains(call("GET", "", 200), "shared-branch") {
+		t.Fatal("member cannot view original chat")
+	}
+	session = "chat-member"
+	if err := h.repo.PutAssistantSession(member.ID, domain.AssistantSession{ID: session, ProjectID: project.ID, IssueID: issue.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(call("GET", "", 200), "shared-branch") {
+		t.Fatal("missing shared environment")
+	}
+	call("POST", `{"issue":"need1","name":"scrm-system","operation":"start","branch":"master"}`, 409)
+	issue.ID = "need2"
+	if err := h.repo.PutIssue(issue); err != nil {
+		t.Fatal(err)
+	}
+	session = "chat-other"
+	if err := h.repo.PutAssistantSession(member.ID, domain.AssistantSession{ID: session, ProjectID: project.ID, IssueID: issue.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(call("GET", "", 200), "shared-branch") {
+		t.Fatal("cross-issue leak")
+	}
+	session = "chat-demo"
+	run := domain.Run{ID: "preview-run", Kind: domain.RunKindWorkspace, Status: "running", ExecutionContext: domain.TelemetryContext{ProjectID: project.ID, ResponsibleUserID: u.ID}}
+	if err := h.repo.PutRun(run); err != nil {
+		t.Fatal(err)
+	}
+	browser := browserHandlers{deps: h.deps}
+	for _, who := range []domain.User{outsider, viewer, member} {
+		actor = who
+		if who.ID != member.ID {
+			call("GET", "", 403)
+			call("POST", `{"issue":"need1","name":"scrm-system","operation":"stop"}`, 403)
+		}
+		for _, port := range []string{"8090", "8085"} {
+			c, _ := workbenchContext(who, "GET", "/devpreview/preview-run/"+port+"/", bytes.NewBuffer(nil))
+			if _, allowed := browser.devServerRun(c, run.ID); allowed != (who.ID == member.ID) {
+				t.Fatalf("preview access %s %s", who.LoginName, port)
+			}
+		}
+	}
+	session = "chat-member"
+	call("POST", `{"issue":"need1","name":"scrm-system","operation":"stop"}`, 202)
+	for deadline := time.Now().Add(2 * time.Second); ; {
+		d.mu.Lock()
+		_, exists := d.instances[key]
+		d.mu.Unlock()
+		if !exists {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("member stop did not remove shared environment")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	session = "chat-demo"
+	for _, op := range []string{"start", "restart"} {
+		call("POST", `{"issue":"need1","name":"scrm-system","operation":"`+op+`","branch":"master"}`, 202)
+		for deadline := time.Now().Add(2 * time.Second); ; {
+			d.mu.Lock()
+			state := d.instances[key]
+			d.mu.Unlock()
+			if state.Status == "error" {
+				if state.source.User != member.ID || state.source.Owner != u.ID || state.source.Session != session || state.Error != "请先配置个人 Git 凭据" {
+					t.Fatalf("unexpected %s identity or error: %+v", op, state)
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("member operation timed out")
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	conv, _ := h.repo.AssistantSession(u.ID, session)
+	conv.WorkspaceRunID = run.ID
+	if err := h.repo.PutAssistantSession(u.ID, conv); err != nil {
+		t.Fatal(err)
+	}
+	v := devInstance{Run: run.ID, source: devSource{Owner: u.ID, Session: session, User: member.ID}}
+	if !d.bound(key, v, run) {
+		t.Fatal("shared workspace binding not recognized")
+	}
+	key.Issue = "need2"
+	if d.bound(key, v, run) {
+		t.Fatal("workspace shared across requirements")
 	}
 }
 func TestDevCheckout(t *testing.T) {

@@ -228,7 +228,7 @@ export default function DevEnvironment({ chat, commandRef }) {
                 <strong>
                   #{data.number}　{data.title}
                 </strong>
-                <p>当前对话的 Docker 工作区 · 切换预览分支不改变需求关联</p>
+                <p>同一需求的项目成员共享环境。切换分支、重启或停止会影响其他成员，预览分支不改变需求关联。</p>
               </div>
               {current && live ? (
                 <>

@@ -54,6 +54,7 @@ test("uses the matching workspace and keeps the page on build errors", async () 
   render(<DevEnvironment chat={chat} />);
   fireEvent.click(screen.getByLabelText("开发环境"));
   fireEvent.click(await screen.findByText("打开预览"));
+  expect(screen.getByText(/同一需求的项目成员共享环境/)).toBeTruthy();
   const frame = screen.getByTitle("商家中心预览");
   expect(frame.getAttribute("src")).toBe("/devpreview/run-one/8090/user/login");
   live.status = "error";
