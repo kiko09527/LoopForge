@@ -62,3 +62,15 @@ test("uses the matching workspace and keeps the page on build errors", async () 
   await screen.findByText(/编译失败/);
   expect(screen.getByTitle("商家中心预览")).toBe(frame);
 });
+test("shows sandbox preparation before the build log exists", async () => {
+  const progress = "启动 Docker 沙箱，首次准备最多 3 分钟";
+  api.mockResolvedValue({
+    issue: "req", apps: [app],
+    state: { [app.name]: { status: "starting", progress } },
+  });
+  render(<DevEnvironment chat={chat} />);
+  fireEvent.click(screen.getByLabelText("开发环境"));
+  await screen.findByText(progress);
+  fireEvent.click(screen.getByText("日志"));
+  expect(screen.getAllByText(progress)).toHaveLength(2);
+});

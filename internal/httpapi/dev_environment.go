@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,16 +49,17 @@ type devSource struct {
 	Session     string
 }
 type devInstance struct {
-	source  devSource
-	Run     string    `json:"run"`
-	Branch  string    `json:"branch"`
-	Dir     string    `json:"dir"`
-	Status  string    `json:"status"`
-	Hash    string    `json:"hash"`
-	Log     string    `json:"log,omitempty"`
-	Error   string    `json:"error,omitempty"`
-	Service string    `json:"-"`
-	Last    time.Time `json:"-"`
+	source   devSource
+	Run      string    `json:"run"`
+	Branch   string    `json:"branch"`
+	Dir      string    `json:"dir"`
+	Status   string    `json:"status"`
+	Hash     string    `json:"hash"`
+	Progress string    `json:"progress,omitempty"`
+	Log      string    `json:"log,omitempty"`
+	Error    string    `json:"error,omitempty"`
+	Service  string    `json:"-"`
+	Last     time.Time `json:"-"`
 }
 type devEnvironmentHandlers struct {
 	*assistantHandlers
@@ -283,6 +285,7 @@ func (h *devEnvironmentHandlers) handle(c *gin.Context) {
 		v.Status = "stopping"
 	} else {
 		v.Status = "starting"
+		v.Progress = "等待当前工作区的其他操作完成"
 		v.Branch = body.Branch
 		v.Error = ""
 	}
@@ -355,6 +358,7 @@ func (h *devEnvironmentHandlers) execute(k devKey, source devSource, user domain
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if old.Run != "" {
+			old.Progress = ""
 			old.Status = "error"
 			old.Error = err.Error()
 			h.instances[k] = old
@@ -367,8 +371,16 @@ func (h *devEnvironmentHandlers) execute(k devKey, source devSource, user domain
 		err = errors.New("需求已变更")
 		return
 	}
+	progress := func(step string) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		v := h.instances[k]
+		v.Progress = step
+		h.instances[k] = v
+	}
 	var list []string
 	if !stop {
+		progress("校验 Git 权限和远程分支")
 		ctx, list, err = h.branches(ctx, source.User, a)
 		if err != nil {
 			return
@@ -394,6 +406,7 @@ func (h *devEnvironmentHandlers) execute(k devKey, source devSource, user domain
 		h.mu.Unlock()
 		return
 	}
+	progress("准备需求工作区")
 	if conv.WorkspaceRunID == "" {
 		gateway := agentToolGateway{deps: h.deps}
 		s := &AgentToolSession{User: user, UserID: source.User, ChatOwnerID: source.Owner, ChatSessionID: source.Session, ProjectID: k.Project, SandboxProfileID: conv.SandboxProfileID}
@@ -421,6 +434,7 @@ func (h *devEnvironmentHandlers) execute(k devKey, source devSource, user domain
 		err = errors.New(reason)
 		return
 	}
+	progress("检查本地代码，首次使用需克隆远程分支")
 	dir, e := devCheckout(ctx, root, a, branch)
 	if e != nil {
 		err = e
@@ -431,22 +445,59 @@ func (h *devEnvironmentHandlers) execute(k devKey, source devSource, user domain
 		err = errors.New("需求或工作区已切换")
 		return
 	}
+	progress("启动 Docker 沙箱，首次准备最多 3 分钟")
+	warm, cancelWarm := context.WithTimeout(ctx, 3*time.Minute)
+	e = h.engine.WarmLocalPreviewSandbox(warm, run)
+	if e != nil {
+		err = devPreviewError(run.ID, a.Name, "启动 Docker 沙箱", warm, e)
+		cancelWarm()
+		return
+	}
+	cancelWarm()
+	conv, ok = h.repo.AssistantSession(source.Owner, source.Session)
+	if !ok || conv.ProjectID != k.Project || conv.IssueID != k.Issue || conv.WorkspaceRunID != run.ID {
+		err = errors.New("需求或工作区已切换")
+		return
+	}
+	progress("检查预览进程")
 	data, _ := json.Marshal(gin.H{"name": a.Name, "port": a.Port, "dir": dir, "timeout": devLimit("LOOPFORGE_DEV_INSTALL_SECONDS", 600)})
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 	cmd := "exec python3 -c " + quote(devStart) + " " + quote(string(data)) + " " + quote(devServer)
 	service := "lf-" + a.Name
 	if _, e := h.engine.WorkspacePreviewService(ctx, run, domain.WorkspacePreviewServiceRequest{Operation: "stop", Name: service}); e != nil {
-		err = errors.New("准备预览进程失败，请检查 Docker 沙箱")
+		err = devPreviewError(run.ID, a.Name, "检查预览进程", ctx, e)
 		return
 	}
+	progress("启动预览进程")
 	result, e := h.engine.WorkspacePreviewService(ctx, run, domain.WorkspacePreviewServiceRequest{Operation: "start", Name: service, Command: cmd})
 	if e != nil || result.Status != "running" {
-		err = errors.New("开发服务启动失败，请检查 Docker 工作区")
+		err = devPreviewError(run.ID, a.Name, "启动预览进程", ctx, e)
 		return
 	}
 	h.mu.Lock()
 	h.instances[k] = devInstance{source: source, Status: "building", Run: run.ID, Branch: branch, Dir: dir, Service: service, Last: time.Now()}
 	h.mu.Unlock()
+}
+
+func devPreviewError(run, name, step string, ctx context.Context, cause error) error {
+	detail := "进程未就绪，请检查沙箱运行状态"
+	msg := strings.ToLower(fmt.Sprint(cause))
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(cause, context.DeadlineExceeded) || strings.Contains(msg, "deadline exceeded") || strings.Contains(msg, "signal: killed"):
+		detail = "操作超时或进程被终止，请检查沙箱资源"
+	case strings.Contains(msg, "permission denied"):
+		detail = "权限不足，请检查 Docker 和工作区目录权限"
+	case strings.Contains(msg, "no space left"):
+		detail = "磁盘空间不足"
+	case strings.Contains(msg, "docker create"):
+		detail = "Docker 容器创建失败，请检查镜像和挂载配置"
+	case strings.Contains(msg, "docker start"):
+		detail = "Docker 容器启动失败"
+	case strings.Contains(msg, "python3"):
+		detail = "沙箱内 Python 预览控制程序执行失败"
+	}
+	log.Printf("dev preview run=%s app=%s step=%s cause=%T detail=%s", run, name, step, cause, detail)
+	return fmt.Errorf("%s失败，%s（工作区 %s）", step, detail, run)
 }
 
 func devCheckout(ctx context.Context, root string, a devApp, branch string) (string, error) {

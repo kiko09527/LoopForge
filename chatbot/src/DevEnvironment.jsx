@@ -280,7 +280,7 @@ export default function DevEnvironment({ chat, commandRef }) {
                           <strong>{a.title}</strong>
                           <span className={v?.status}>
                             {a.repository
-                              ? labels[v?.status] || "未启动"
+                              ? v?.progress || labels[v?.status] || "未启动"
                               : "项目未关联"}
                           </span>
                         </div>
@@ -389,7 +389,7 @@ export default function DevEnvironment({ chat, commandRef }) {
                               </button>
                             </div>
                             {logs === k && (
-                              <pre>{v?.log || v?.error || "等待构建输出…"}</pre>
+                              <pre>{v?.progress || v?.log || v?.error || labels[v?.status] || "等待构建输出…"}</pre>
                             )}
                           </>
                         )}

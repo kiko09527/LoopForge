@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/gin-gonic/gin"
 	"os"
 	"os/exec"
@@ -189,5 +190,14 @@ func TestDevCheckout(t *testing.T) {
 	}
 	if b, err := os.ReadFile(f); err != nil || string(b) != "pending" {
 		t.Fatal(err)
+	}
+}
+
+func TestDevEnvironmentPreviewError(t *testing.T) {
+	for _, tc := range []struct{ reason, want string }{{"docker create: signal: killed", "超时"}, {"permission denied", "权限不足"}, {"no space left", "磁盘空间不足"}, {"other", "进程未就绪"}} {
+		e := devPreviewError("run-example", "scrm-system", "检查预览进程", context.Background(), errors.New(tc.reason+" secret-marker"))
+		if !strings.Contains(e.Error(), tc.want) || strings.Contains(e.Error(), "secret-marker") {
+			t.Fatal(e)
+		}
 	}
 }

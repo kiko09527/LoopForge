@@ -46,3 +46,17 @@ func (e *Engine) localWorkspacePreviewService(ctx context.Context, run domain.Ru
 	}
 	return runtime.WorkspacePreviewService(ctx, env.sandbox, req)
 }
+
+// WarmLocalPreviewSandbox allows a cold image and workspace mount to finish
+// before the shorter preview process control deadline starts.
+func (e *Engine) WarmLocalPreviewSandbox(ctx context.Context, run domain.Run) error {
+	if !run.IsWorkspace() || e.foreignWorkspaceBind(run) || e.defaultExecutionRunner(run) != "" {
+		return errors.New("需要本机 Docker 工作区")
+	}
+	env, err := e.acquireConversationEnvironment(ctx, run)
+	if err != nil {
+		return err
+	}
+	_, err = runtime.SandboxEnvironmentIdentity(ctx, env.sandbox)
+	return err
+}
