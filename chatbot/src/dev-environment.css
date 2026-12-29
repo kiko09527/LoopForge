@@ -1,0 +1,130 @@
+.chat-shell .dev-trigger b {
+  font-size: 11px;
+  color: #087b52;
+}
+.chat-shell .lf-dev {
+  position: fixed;
+  inset: 68px 12px 12px auto;
+  width: min(414px, calc(100vw - 24px));
+  z-index: 90;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 12px 46px #16223820;
+  color: var(--text);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  white-space: normal;
+  font-size: 13px;
+  text-align: left;
+  overflow: auto;
+}
+.chat-shell .lf-dev.wide {
+  width: min(950px, calc(100vw - 24px));
+}
+.lf-dev header,
+.lf-dev-actions,
+.lf-dev-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lf-dev header strong,
+.lf-dev-line strong {
+  margin-right: auto;
+  font-size: 15px;
+}
+.lf-dev-scroll {
+  overflow: auto;
+  min-height: 0;
+}
+.lf-dev section {
+  border: 1px solid var(--line);
+  padding: 15px;
+  border-radius: 12px;
+  margin-top: 12px;
+  display: grid;
+  gap: 9px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.lf-dev p,
+.lf-dev small,
+.lf-dev-line span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.lf-dev .ready {
+  color: #138864;
+}
+.lf-dev .error,
+.lf-dev [role="alert"] {
+  color: var(--error);
+}
+.lf-dev .building,
+.lf-dev .installing,
+.lf-dev .starting {
+  color: #b47512;
+}
+.lf-dev .lf-dev-actions button,
+.lf-dev header button {
+  background: var(--subtle);
+  border-radius: 7px;
+  padding: 7px 10px;
+  display: inline-flex;
+  font-size: 12px;
+  color: var(--text);
+}
+.lf-dev .lf-dev-actions .primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.lf-dev button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.lf-dev button:enabled:hover {
+  box-shadow: inset 0 0 0 1px var(--muted);
+}
+.lf-dev label input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  border: 1px solid var(--line);
+  background: var(--subtle);
+  padding: 9px;
+  border-radius: 8px;
+  color: inherit;
+  font:
+    12px ui-monospace,
+    monospace;
+}
+.lf-dev pre {
+  max-height: 235px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #161a22;
+  color: #e0e6ec;
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 11px;
+}
+.lf-dev iframe {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  flex: 1;
+  min-height: 250px;
+  width: 100%;
+  background: white;
+}
+@media (max-width: 1300px) {
+  .dev-trigger > span {
+    display: none;
+  }
+}

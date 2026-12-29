@@ -1,0 +1,50 @@
+// Loaded only inside the workspace, never by the API process.
+const fs = require("fs");
+const os = require("os");
+const cores = os.cpus();
+os.cpus = () => cores.slice(0, 2);
+const path = require("path");
+const local = require("module").createRequire(path.resolve("package.json"));
+const webpack = local("webpack");
+const DevServer = local("webpack-dev-server");
+const config = local("./webpack.config.development.js");
+const port = Number(process.env.LF_PORT);
+const file = process.env.LF_STATE;
+function report(status, hash = "") {
+  fs.writeFileSync(file + ".tmp", JSON.stringify({ status, hash }));
+  fs.renameSync(file + ".tmp", file);
+}
+config.mode = "development";
+const opts = {
+  ...config.devServer,
+  host: "127.0.0.1",
+  port,
+  open: false,
+  https: false,
+  hot: false,
+  inline: false,
+  liveReload: false,
+  disableHostCheck: false,
+  allowedHosts: ["localhost", "127.0.0.1"],
+  watchOptions: {
+    ...config.devServer?.watchOptions,
+    poll: 900,
+    ignored: /node_modules/,
+  },
+};
+config.devServer = opts;
+config.watchOptions = opts.watchOptions;
+const compiler = webpack(config);
+compiler.hooks.invalid.tap("LoopForge", () => report("building"));
+compiler.hooks.done.tap("LoopForge", (stats) => {
+  if (stats.hasErrors()) {
+    console.error(stats.toString({ all: false, errors: true, colors: false }));
+    report("error");
+  } else {
+    console.log("Compiled", stats.hash);
+    report("ready", stats.hash);
+  }
+});
+new DevServer(compiler, opts).listen(port, "127.0.0.1", (err) => {
+  if (err) throw err;
+});

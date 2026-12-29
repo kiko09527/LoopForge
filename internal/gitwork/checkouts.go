@@ -297,3 +297,13 @@ func uniqueLines(text string) []string {
 	sort.Strings(out)
 	return out
 }
+
+// CheckoutBranch reads the symbolic HEAD using the same restricted git
+// configuration as Checkouts. It never switches or resets a working tree.
+func CheckoutBranch(ctx context.Context, dir string) string {
+	name, err := checkoutGit(ctx, dir, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimPrefix(strings.TrimSpace(name), "refs/heads/")
+}

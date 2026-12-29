@@ -46,6 +46,7 @@ import {
   ArtifactPreview,
   ImageLightbox,
 } from "./RichContent";
+import DevEnvironment from "./DevEnvironment";
 import KnowledgeSources from "./KnowledgeSources";
 import {
   buildKnowledgeSummary,
@@ -1117,11 +1118,19 @@ export default function App() {
     closeDialog();
     closeMenu();
   }
+  const devCommandRef = useRef(null);
   async function submit() {
     if (!chat.ready || !hasComposerExecutor || uploading || composerLoading || draftReady.current !== draftKey ||
         (!chat.activeId && savingDraftApproval.current)) return;
     follow.current = true;
     const snapshot = draftSnapshot({ text, attachments, references });
+    const devCommand = text.trim().match(/^(?:请)?(?:帮我)?(启动|停止|重启|预览|查看日志)(商家中心|星济运营平台|星济平台|高济健康 ?Pro|scrm-system|huiyuan-system|benefit-app|全部开发环境|所有前端工程)[。！]?$/i);
+    if (devCommand && devCommandRef.current && !chat.local && !chat.readOnly && chat.projectId && chat.session?.id && !attachments.length && !references.length) {
+      const target = devCommand[2].replace(/^(全部开发环境|所有前端工程)$/, "全部").replace("星济平台", "星济运营平台").replace(/高济健康 ?pro/i,"高济健康 Pro");
+      void devCommandRef.current({detail:{operation:devCommand[1].replace("查看日志","日志"),target}});
+      clearDraftIfUnchanged(draftKey, snapshot);
+      return;
+    }
     const draftApproval = chat.activeId ? null : { owner: approvalOwner, scope: approvalScope, mode: approval, snapshot };
     const copiedFrom = draftOrigin.current;
     if (draftApproval) savingDraftApproval.current = draftApproval;
@@ -1891,6 +1900,7 @@ export default function App() {
                 </div>
               ) : null}
               {!chat.local && !chat.readOnly && chat.projectId && !chat.sandboxLocked ? <button className="context-pill knowledge-picker" type="button" title="关联我的知识库：会话回答时只读检索所选个人知识库连接器" aria-label="关联我的知识库" onClick={()=>window.editKnowledgeRefs(chat.projectId,chat.knowledgeRefs,chat.saveKnowledgeRefs)}><HarnessIcon name="layers" size={13} interactive={false} /><span>知识库{chat.knowledgeRefs?.length ? " · "+chat.knowledgeRefs.length : ""}</span><HarnessIcon name="chevron-down" size={12} interactive={false} /></button> : null}
+              {!chat.local && !chat.readOnly && chat.projectId && chat.session?.id && <DevEnvironment commandRef={devCommandRef} key={chat.session.id + ":" + chat.issueId} chat={chat} />}
               {showEnvironmentPicker ? <SandboxPicker chat={chat} onCreate={() => navigate("sandboxes", { action: "create", projectId: chat.projectId })} /> : null}
               <Participants session={chat.session} users={chat.users} />
             </>

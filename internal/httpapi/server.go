@@ -407,6 +407,12 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/assistant/sessions/:id/read", asst.markSessionRead)
 	g.POST("/api/assistant/sessions/:id/fork", asst.forkSession)
 	g.GET("/api/assistant/sessions/:id", asst.session)
+	devEnvs := &devEnvironmentHandlers{assistantHandlers: asst, instances: make(map[devKey]devInstance)}
+	if bg != nil && bg.sopDetectionContext != nil {
+		go devEnvs.sweep(bg.sopDetectionContext)
+	}
+	g.GET("/api/assistant/sessions/:id/dev-environment", devEnvs.handle)
+	g.POST("/api/assistant/sessions/:id/dev-environment", devEnvs.handle)
 	g.PUT("/api/assistant/sessions/:id/knowledge", asst.sessionKnowledge)
 	g.PUT("/api/assistant/sessions/:id/title", asst.renameSession)
 	g.PUT("/api/assistant/sessions/:id/sandbox", asst.sessionSandbox)
