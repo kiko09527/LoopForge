@@ -223,3 +223,39 @@ func TestDevEnvironmentLargeBundle(t *testing.T) {
 		t.Fatal(w.Code, w.Body.Len(), w.Header())
 	}
 }
+
+func TestDevEnvironmentInstallPaths(t *testing.T) {
+	for _, mode := range []string{"cached", "cold", "project"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			put := func(path, data string) {
+				path = filepath.Join(root, path)
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(data), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			put("app/package.json", "{}")
+			put("bin/node", "#!/bin/sh\necho node >> ../called\n")
+			put("bin/npm", "#!/bin/sh\necho npm \"$@\" >> ../called\n")
+			if mode == "cached" {
+				put("app/node_modules/.bin/webpack", "")
+			}
+			if mode == "project" {
+				put("app/.npmrc", "registry=https://project.example/")
+			}
+			cmd := exec.Command("python3", "-c", devStart, `{"dir":"app","name":"test","port":8085,"timeout":5,"registry":"https://registry.example/"}`, "")
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "PATH="+filepath.Join(root, "bin")+":"+os.Getenv("PATH"))
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatal(err, string(out))
+			}
+			out, err := os.ReadFile(filepath.Join(root, "called"))
+			if err != nil || !strings.HasSuffix(string(out), "node\n") || strings.Contains(string(out), "npm install") != (mode != "cached") || strings.Contains(string(out), "--registry=https://registry.example/") != (mode == "cold") {
+				t.Fatal(string(out), err)
+			}
+		})
+	}
+}
