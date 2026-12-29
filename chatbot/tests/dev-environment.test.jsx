@@ -74,3 +74,23 @@ test("shows sandbox preparation before the build log exists", async () => {
   fireEvent.click(screen.getByText("日志"));
   expect(screen.getAllByText(progress)).toHaveLength(2);
 });
+
+test("opens test SSO in its own tab under the correct workspace", async () => {
+  vi.stubEnv("VITE_PREVIEW_SCRM_ENV", "shop-local.example.org");
+  vi.stubEnv("VITE_PREVIEW_HUIYUAN_ENV", "admin-local.example.org");
+  try {
+    const other = { ...app, name: "huiyuan-system", title: "星济运营平台", port: 8085, path: "/home" };
+    const live = { run: "run-test", status: "ready", branch: "master" };
+    api.mockResolvedValue({ issue: "req", apps: [app, other], state: { [app.name]: live, [other.name]: live } });
+    render(<DevEnvironment chat={chat} />);
+    fireEvent.click(screen.getByLabelText("开发环境"));
+    const links = await screen.findAllByRole("link", { name: /新标签页打开预览/ });
+    expect(links.map(a => a.getAttribute("href"))).toEqual([
+      "/devpreview/run-test/8090/user/login?previewEnv=shop-local.example.org",
+      "/devpreview/run-test/8085/home?previewEnv=admin-local.example.org",
+    ]);
+    expect(links.every(a => a.target === "_blank" && a.rel.includes("noopener"))).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

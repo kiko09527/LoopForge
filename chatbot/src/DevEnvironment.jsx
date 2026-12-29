@@ -4,6 +4,24 @@ import { devServerURL } from "./agent-browser-links";
 import HarnessIcon from "./HarnessIcon";
 import "./dev-environment.css";
 
+// Some projects detect the test environment from the full page URL and
+// require top-level navigation for corporate sign-in.
+export function externalPreview(app, live, env = import.meta.env) {
+  const hint = app?.name === "scrm-system" ? env.VITE_PREVIEW_SCRM_ENV
+    : app?.name === "huiyuan-system" ? env.VITE_PREVIEW_HUIYUAN_ENV : "";
+  if (!hint || !live?.run || !app.port) return "";
+  const url = devServerURL(live.run, app.port, app.path);
+  return url + (url.includes("?") ? "&" : "?") + new URLSearchParams({ previewEnv: hint });
+}
+function OpenExternal({ href, title }) {
+  return (
+    <a className="primary" target="_blank" rel="noopener noreferrer"
+      href={href} aria-label={title + "，新标签页打开预览"}
+      style={{ padding: "7px 10px", borderRadius: 7, fontSize: 12, textDecoration: "none" }}>
+      打开预览 ↗
+    </a>
+  );
+}
 const labels = {
   starting: "准备工作区",
   installing: "安装依赖",
@@ -237,6 +255,13 @@ export default function DevEnvironment({ chat, commandRef }) {
                     <strong>{current.title}</strong>
                     <span>{labels[live.status]}</span>
                   </div>
+                  {externalPreview(current, live) ? (
+                    <div className="lf-dev-actions">
+                      <OpenExternal href={externalPreview(current, live)} title={current.title} />
+                      <small>请在新标签页完成测试环境登录。</small>
+                    </div>
+                  ) : (
+                  <>
                   <small>{live.branch} · 编译成功后自动刷新</small>
                   {live.status === "error" && (
                     <p role="alert">
@@ -250,6 +275,8 @@ export default function DevEnvironment({ chat, commandRef }) {
                     src={devServerURL(live.run, current.port, current.path)}
                     sandbox="allow-scripts allow-forms allow-same-origin allow-downloads"
                   />
+                  </>
+                  )}
                 </>
               ) : (
                 <div className="lf-dev-scroll">
@@ -336,7 +363,9 @@ export default function DevEnvironment({ chat, commandRef }) {
                             )}
                             {v?.error && <p role="alert">{v.error}</p>}
                             <div className="lf-dev-actions">
-                              {v?.status === "ready" && !!a.port && (
+                              {v?.status === "ready" && !!a.port && (externalPreview(a, v) ? (
+                                <OpenExternal href={externalPreview(a, v)} title={a.title} />
+                              ) : (
                                 <button
                                   className="primary"
                                   onClick={() => {
@@ -346,7 +375,7 @@ export default function DevEnvironment({ chat, commandRef }) {
                                 >
                                   打开预览
                                 </button>
-                              )}
+                              ))}
                               <button
                                 disabled={
                                   busy ||
