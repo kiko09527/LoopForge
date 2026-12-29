@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"io"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -460,7 +461,7 @@ func (h *devEnvironmentHandlers) execute(k devKey, source devSource, user domain
 		return
 	}
 	progress("检查预览进程")
-	data, _ := json.Marshal(gin.H{"name": a.Name, "port": a.Port, "dir": dir, "timeout": devLimit("LOOPFORGE_DEV_INSTALL_SECONDS", 600)})
+	data, _ := json.Marshal(gin.H{"name": a.Name, "port": a.Port, "dir": dir, "registry": devRegistry(), "timeout": devLimit("LOOPFORGE_DEV_INSTALL_SECONDS", 900)})
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 	cmd := "exec python3 -c " + quote(devStart) + " " + quote(string(data)) + " " + quote(devServer)
 	service := "lf-" + a.Name
@@ -527,6 +528,30 @@ func devCheckout(ctx context.Context, root string, a devApp, branch string) (str
 		return "", errors.New("无法放入工作区，未覆盖已有文件")
 	}
 	return dir, nil
+}
+
+func (h *devEnvironmentHandlers) serves(run domain.Run, port int) bool {
+	name := map[int]string{8090: "scrm-system", 8085: "huiyuan-system"}[port]
+	if name == "" || !run.LiveWorkspace() {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for k, v := range h.instances {
+		if k.Name == name && v.Run == run.ID && k.Project == run.ExecutionContext.ProjectID && v.Service == "lf-"+name && v.Status != "stopping" {
+			return true
+		}
+	}
+	return false
+}
+
+func devRegistry() string {
+	raw := strings.TrimSpace(os.Getenv("LOOPFORGE_DEV_NPM_REGISTRY"))
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	return u.String()
 }
 
 func devLimit(name string, fallback int) int {

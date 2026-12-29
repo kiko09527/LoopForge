@@ -129,3 +129,23 @@ func TestDevServerDialFailuresAreNotReportedAsIdlePorts(t *testing.T) {
 		t.Fatalf("state=%+v err=%v", state, err)
 	}
 }
+
+func TestDevServerDockerPreviewNoHostFallback(t *testing.T) {
+	for _, sb := range []Sandbox{nil, &dockerSandbox{name: "test-box"}} {
+		if _, _, err := OpenWorkspacePreviewHTTP(context.Background(), sb, &domain.BrowserHTTPRequest{Port: 22, Path: "/"}); err == nil {
+			t.Fatal("accepted invalid preview")
+		}
+	}
+	dial := devServerDial
+	defer func() { devServerDial = dial }()
+	devServerDial = func(ctx context.Context, ep browserEndpoint, port int) (net.Conn, error) {
+		if ep.Container != "test-box" || ep.Kind != "docker" || port != 8085 {
+			t.Error(ep, port)
+		}
+		return nil, syscall.ECONNREFUSED
+	}
+	state, _, err := OpenWorkspacePreviewHTTP(context.Background(), &dockerSandbox{name: "test-box"}, &domain.BrowserHTTPRequest{Port: 8085, Path: "/"})
+	if err != nil || !state.Available || state.HTTP != nil {
+		t.Fatal(state, err)
+	}
+}

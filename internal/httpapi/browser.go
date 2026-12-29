@@ -20,6 +20,7 @@ type browserHandlers struct {
 	*deps
 	runnerControls *runnerControlHub
 
+	devEnvs *devEnvironmentHandlers
 	touchMu sync.Mutex
 	touched map[string]time.Time
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"time"
 
@@ -59,4 +60,17 @@ func (e *Engine) WarmLocalPreviewSandbox(ctx context.Context, run domain.Run) er
 	}
 	_, err = runtime.SandboxEnvironmentIdentity(ctx, env.sandbox)
 	return err
+}
+
+func (e *Engine) OpenLocalPreviewHTTP(ctx context.Context, run domain.Run, req *domain.BrowserHTTPRequest) (domain.BrowserState, io.ReadCloser, error) {
+	if !run.LiveWorkspace() || e.foreignWorkspaceBind(run) || e.defaultExecutionRunner(run) != "" {
+		return domain.BrowserState{}, nil, errors.New("需要运行中的本地工作区")
+	}
+	e.runEnvMu.Lock()
+	env := e.runEnvs[run.ID]
+	e.runEnvMu.Unlock()
+	if env == nil {
+		return domain.BrowserState{}, nil, errors.New("工作区已回收")
+	}
+	return runtime.OpenWorkspacePreviewHTTP(ctx, env.sandbox, req)
 }

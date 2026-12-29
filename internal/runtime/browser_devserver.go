@@ -72,10 +72,26 @@ func handleDevServerHTTP(ctx context.Context, runID string, req *domain.BrowserH
 // OpenDevServerHTTP returns the response before reading its body. The caller
 // closes the body and enforces DevServerBodyLimit while reading it.
 func OpenDevServerHTTP(ctx context.Context, runID string, req *domain.BrowserHTTPRequest) (domain.BrowserState, io.ReadCloser, error) {
+	return openDevHTTP(ctx, runID, req, devServerLookup)
+}
+
+// OpenWorkspacePreviewHTTP uses the actual workspace network, without a
+// browser sidecar. Never resolve a workspace port on the API host.
+func OpenWorkspacePreviewHTTP(ctx context.Context, sb Sandbox, req *domain.BrowserHTTPRequest) (domain.BrowserState, io.ReadCloser, error) {
+	d, ok := unwrapSandbox(sb).(*dockerSandbox)
+	if !ok || d.name == "" || req == nil || (req.Port != 8090 && req.Port != 8085) {
+		return domain.BrowserState{}, nil, errors.New("无效的 Docker 预览环境")
+	}
+	return openDevHTTP(ctx, "workspace:"+d.name, req, func(context.Context, string) (browserEndpoint, bool) {
+		return browserEndpoint{Kind: "docker", Container: d.name}, true
+	})
+}
+
+func openDevHTTP(ctx context.Context, runID string, req *domain.BrowserHTTPRequest, lookup func(context.Context, string) (browserEndpoint, bool)) (domain.BrowserState, io.ReadCloser, error) {
 	if req == nil || req.Port <= 0 || req.Port > 65535 || !strings.HasPrefix(req.Path, "/") || strings.ContainsAny(req.Path, "\r\n") {
 		return domain.BrowserState{}, nil, errors.New("无效的开发服务器请求")
 	}
-	client, endpoint, ok := devServerClientFor(ctx, runID)
+	client, endpoint, ok := devServerClientFor(ctx, runID, lookup)
 	if !ok {
 		return domain.BrowserState{Available: false, Reason: "Agent 浏览器尚未启动：开发服务器预览需要它所在的沙箱网络"}, nil, nil
 	}
@@ -164,7 +180,7 @@ var devServerHop = map[string]bool{
 
 func devServerHopHeader(name string) bool { return devServerHop[strings.ToLower(name)] }
 
-func devServerClientFor(ctx context.Context, runID string) (*http.Client, browserEndpoint, bool) {
+func devServerClientFor(ctx context.Context, runID string, lookup func(context.Context, string) (browserEndpoint, bool)) (*http.Client, browserEndpoint, bool) {
 	now := time.Now()
 	devServerClients.Lock()
 	for id, c := range devServerClients.items {
@@ -180,7 +196,7 @@ func devServerClientFor(ctx context.Context, runID string) (*http.Client, browse
 		return cached.client, cached.endpoint, true
 	}
 	devServerClients.Unlock()
-	endpoint, ok := devServerLookup(ctx, runID)
+	endpoint, ok := lookup(ctx, runID)
 	if !ok {
 		return nil, browserEndpoint{}, false
 	}

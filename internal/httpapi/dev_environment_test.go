@@ -201,3 +201,25 @@ func TestDevEnvironmentPreviewError(t *testing.T) {
 		}
 	}
 }
+
+func TestDevEnvironmentRegistry(t *testing.T) {
+	for _, bad := range []string{"https://user:pass@example.org", "file:///etc", "https://example.org/?token=secret"} {
+		t.Setenv("LOOPFORGE_DEV_NPM_REGISTRY", bad)
+		if devRegistry() != "" {
+			t.Fatal("unsafe registry passed")
+		}
+	}
+	t.Setenv("LOOPFORGE_DEV_NPM_REGISTRY", "https://example.org/npm/")
+	if devRegistry() != "https://example.org/npm/" {
+		t.Fatal("registry not configured")
+	}
+}
+func TestDevEnvironmentLargeBundle(t *testing.T) {
+	c, w := workbenchContext(domain.User{}, "GET", "/main.js", bytes.NewBuffer(nil))
+	data := strings.Repeat("x", 13<<20)
+	state := domain.BrowserState{HTTP: &domain.BrowserHTTPResponse{Status: 200, Header: map[string][]string{"Content-Type": {"application/javascript"}, "Set-Cookie": {"sid=test"}}}}
+	writeWorkspacePreview(c, state, strings.NewReader(data), "/devpreview/run/8085", 8085)
+	if w.Code != 200 || w.Body.Len() != len(data) || !strings.Contains(w.Header().Get("Set-Cookie"), "af_devpreview_run_8085_") {
+		t.Fatal(w.Code, w.Body.Len(), w.Header())
+	}
+}

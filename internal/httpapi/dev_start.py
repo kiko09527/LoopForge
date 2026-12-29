@@ -1,4 +1,4 @@
-import json, os, socket, subprocess, sys, threading
+import json, os, socket, subprocess, sys, threading, time
 from pathlib import Path
 cfg=json.loads(sys.argv[1])
 base=Path('.agentflow') / 'dev-services'
@@ -30,19 +30,32 @@ def execute(args,limit):
     t=threading.Thread(target=drain,daemon=True)
     t.start()
     try:
-        rc=p.wait(timeout=limit)
+        if limit:
+            start=time.monotonic()
+            while p.poll() is None:
+                elapsed=int(time.monotonic()-start)
+                if elapsed>=limit: raise subprocess.TimeoutExpired(args,limit)
+                try: p.wait(timeout=min(15,limit-elapsed))
+                except subprocess.TimeoutExpired:
+                    output.write(("依赖安装中，已用 %d 秒\n"%int(time.monotonic()-start)).encode())
+        rc=p.wait()
         t.join(2)
         if rc: raise RuntimeError('process exited '+str(rc))
     except subprocess.TimeoutExpired:
         p.terminate()
-        raise RuntimeError('timeout')
+        raise RuntimeError('依赖安装超时，请检查 npm 源和网络')
 with log.absolute().open('wb',buffering=0) as output:
     try:
         if port:
             with socket.socket() as sock:
                 sock.bind(('127.0.0.1',port))
         if not Path('node_modules/.bin/'+('webpack' if port else 'taro')).exists() or (port and '@lie-xyh/integral-page-sdk' in json.loads(Path('package.json').read_text()).get('dependencies',{}) and not Path('node_modules/@lie-xyh/integral-page-sdk/package.json').exists()):
-            execute(['npm','install','--no-audit','--no-fund','--legacy-peer-deps','--package-lock=false'],cfg['timeout'])
+            registry=cfg.get("registry")
+        args=["npm","install"]
+        if registry and not any(line.strip().partition("=")[0].strip()=="registry" for line in (Path(".npmrc").read_text().splitlines() if Path(".npmrc").is_file() else [])):
+            args.append("--registry="+registry)
+        output.write("正在安装依赖，首次安装可能需要几分钟\n".encode())
+        execute(args+['--prefer-offline' ,'--no-audit','--no-fund','--legacy-peer-deps','--package-lock=false'],cfg['timeout'])
         report('building')
         if port:
             execute(['node','-e',sys.argv[2]],None)

@@ -408,6 +408,7 @@ func newWithNotifications(s *repo.Store, e *engine.Engine, syncSvc *tracker.Serv
 	g.POST("/api/assistant/sessions/:id/fork", asst.forkSession)
 	g.GET("/api/assistant/sessions/:id", asst.session)
 	devEnvs := &devEnvironmentHandlers{assistantHandlers: asst, instances: make(map[devKey]devInstance)}
+	api.browser.devEnvs = devEnvs
 	if bg != nil && bg.sopDetectionContext != nil {
 		go devEnvs.sweep(bg.sopDetectionContext)
 	}

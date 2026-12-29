@@ -18,6 +18,7 @@ import (
 	"agentflow/internal/domain"
 	"agentflow/internal/locale"
 	"agentflow/internal/preview"
+	"agentflow/internal/runtime"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -155,6 +156,20 @@ func (h *browserHandlers) proxyDevServer(c *gin.Context, runID string, port int,
 	req := domain.BrowserRequest{Operation: "http", HTTP: &domain.BrowserHTTPRequest{
 		Port: port, Method: r.Method, Path: target, Header: devServerRequestHeader(r, prefix, port), Body: body,
 	}}
+	if h.devEnvs != nil && h.devEnvs.serves(run, port) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+		defer cancel()
+		state, stream, e := h.engine.OpenLocalPreviewHTTP(ctx, run, req.HTTP)
+		if stream != nil {
+			defer stream.Close()
+		}
+		if e != nil || state.HTTP == nil || stream == nil {
+			devServerFail(c, http.StatusBadGateway, "工作区预览连接失败，请检查工程运行状态", true)
+			return
+		}
+		writeWorkspacePreview(c, state, stream, prefix, port)
+		return
+	}
 	res, ok := h.devServerFetch(c, run, req, "开发服务器暂不可用")
 	if !ok {
 		return
@@ -364,6 +379,63 @@ var devServerDroppedResponseHeaders = map[string]bool{
 }
 
 func writeDevServerResponse(c *gin.Context, res *domain.BrowserHTTPResponse, prefix string, port int) {
+	writeDevServerHeaders(c, res, prefix, port)
+	header := c.Writer.Header()
+	body := res.Body
+	if header.Get("Content-Encoding") == "" {
+		mediaType := strings.ToLower(strings.TrimSpace(strings.Split(header.Get("Content-Type"), ";")[0]))
+		switch mediaType {
+		case "text/html", "application/xhtml+xml":
+			body = preview.RewriteDevServerHTML(body, prefix, port)
+		case "text/javascript", "application/javascript", "application/x-javascript", "text/ecmascript", "application/ecmascript":
+			body = preview.RewriteDevServerScript(body, prefix)
+		case "text/css":
+			body = preview.RewriteDevServerCSS(body, prefix)
+		}
+	}
+	header.Set("Content-Length", strconv.Itoa(len(body)))
+	status := res.Status
+	if status < 100 || status > 999 {
+		status = http.StatusBadGateway
+	}
+	c.Status(status)
+	if c.Request.Method != http.MethodHead && status != http.StatusNoContent && status != http.StatusNotModified {
+		_, _ = c.Writer.Write(body)
+	}
+}
+
+// Webpack bundles can exceed the runner transport limit. Stream large
+// scripts, keeping HTML, CSS and small modules on the rewriting path.
+func writeWorkspacePreview(c *gin.Context, state domain.BrowserState, stream io.Reader, prefix string, port int) {
+	res := state.HTTP
+	media := strings.ToLower(strings.TrimSpace(strings.Split(http.Header(res.Header).Get("Content-Type"), ";")[0]))
+	if res.Status == 200 && c.Request.Method == "GET" && (media == "application/javascript" || media == "text/javascript") {
+		const threshold = 12 << 20
+		data, err := io.ReadAll(io.LimitReader(stream, threshold+1))
+		if err != nil {
+			devServerFail(c, 502, "读取预览脚本失败", false)
+			return
+		}
+		if len(data) > threshold {
+			writeDevServerHeaders(c, res, prefix, port)
+			c.Status(200)
+			if _, err = c.Writer.Write(data); err == nil {
+				_, _ = io.Copy(c.Writer, stream)
+			}
+			return
+		}
+		res.Body = data
+	} else {
+		state = runtime.ReadDevServerResponse(state, stream)
+		if state.HTTP == nil {
+			devServerFail(c, 502, state.Reason, false)
+			return
+		}
+	}
+	writeDevServerResponse(c, res, prefix, port)
+}
+
+func writeDevServerHeaders(c *gin.Context, res *domain.BrowserHTTPResponse, prefix string, port int) {
 	header := c.Writer.Header()
 	for name, values := range res.Header {
 		key := http.CanonicalHeaderKey(name)
@@ -392,27 +464,6 @@ func writeDevServerResponse(c *gin.Context, res *domain.BrowserHTTPResponse, pre
 	// Root-path requests find their way back by Referer.
 	header.Set("Referrer-Policy", "same-origin")
 	header.Set("X-Content-Type-Options", "nosniff")
-	body := res.Body
-	if header.Get("Content-Encoding") == "" {
-		mediaType := strings.ToLower(strings.TrimSpace(strings.Split(header.Get("Content-Type"), ";")[0]))
-		switch mediaType {
-		case "text/html", "application/xhtml+xml":
-			body = preview.RewriteDevServerHTML(body, prefix, port)
-		case "text/javascript", "application/javascript", "application/x-javascript", "text/ecmascript", "application/ecmascript":
-			body = preview.RewriteDevServerScript(body, prefix)
-		case "text/css":
-			body = preview.RewriteDevServerCSS(body, prefix)
-		}
-	}
-	header.Set("Content-Length", strconv.Itoa(len(body)))
-	status := res.Status
-	if status < 100 || status > 999 {
-		status = http.StatusBadGateway
-	}
-	c.Status(status)
-	if c.Request.Method != http.MethodHead && status != http.StatusNoContent && status != http.StatusNotModified {
-		_, _ = c.Writer.Write(body)
-	}
 }
 
 // rewriteDevServerCookie namespaces a dev server cookie by run and port and keeps it
