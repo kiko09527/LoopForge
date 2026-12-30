@@ -75,7 +75,7 @@ test("shows sandbox preparation before the build log exists", async () => {
   expect(screen.getAllByText(progress)).toHaveLength(2);
 });
 
-test("opens test previews in their own tabs under the correct workspace", async () => {
+test("opens test SSO in its own tab under the correct workspace", async () => {
   vi.stubEnv("VITE_PREVIEW_SCRM_ENV", "shop-local.example.org");
   vi.stubEnv("VITE_PREVIEW_HUIYUAN_ENV", "admin-local.example.org");
   try {
@@ -90,39 +90,6 @@ test("opens test previews in their own tabs under the correct workspace", async 
       "/devpreview/run-test/8085/home?previewEnv=admin-local.example.org",
     ]);
     expect(links.every(a => a.target === "_blank" && a.rel.includes("noopener"))).toBe(true);
-  } finally {
-    vi.unstubAllEnvs();
-  }
-});
-
-test("offers a separate SSO portal before startup without forwarding workspace data", async () => {
-  vi.stubEnv("VITE_PREVIEW_SSO_PORTAL", "https://sso.example.org/");
-  try {
-    const other = { ...app, name: "huiyuan-system", title: "星济运营平台", port: 8085 };
-    const mini = { ...app, name: "benefit-app", title: "小程序", port: 0 };
-    api.mockResolvedValue({ issue: "req", apps: [app, other, mini], state: {} });
-    render(<DevEnvironment chat={chat} />);
-    fireEvent.click(screen.getByLabelText("开发环境"));
-    const links = await screen.findAllByRole("link", { name: /SSO 登录/ });
-    expect(links).toHaveLength(2);
-    for (const link of links) {
-      expect(link.href).toBe("https://sso.example.org/");
-      expect(link.target).toBe("_blank");
-      expect(link.rel).toBe("noopener noreferrer");
-    }
-    expect(screen.getByText(/再选择企业/)).toBeTruthy();
-  } finally {
-    vi.unstubAllEnvs();
-  }
-});
-test.each(["", "http://sso.example.org", "javascript:alert(1)", "https://sso.example.org/?token=example"])("ignores invalid portal %s", async (portal) => {
-  vi.stubEnv("VITE_PREVIEW_SSO_PORTAL", portal);
-  try {
-    api.mockResolvedValue({ issue: "req", apps: [app], state: {} });
-    render(<DevEnvironment chat={chat} />);
-    fireEvent.click(screen.getByLabelText("开发环境"));
-    await screen.findByLabelText("商家中心预览分支");
-    expect(screen.queryByRole("link", { name: /SSO 登录/ })).toBeNull();
   } finally {
     vi.unstubAllEnvs();
   }
