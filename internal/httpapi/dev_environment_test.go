@@ -205,12 +205,12 @@ func TestDevEnvironmentPreviewError(t *testing.T) {
 func TestDevEnvironmentRegistry(t *testing.T) {
 	for _, bad := range []string{"https://user:pass@example.org", "file:///etc", "https://example.org/?token=secret"} {
 		t.Setenv("LOOPFORGE_DEV_NPM_REGISTRY", bad)
-		if devRegistry() != "" {
+		if devRegistry("alpha", "demo") != "" {
 			t.Fatal("unsafe registry passed")
 		}
 	}
 	t.Setenv("LOOPFORGE_DEV_NPM_REGISTRY", "https://example.org/npm/")
-	if devRegistry() != "https://example.org/npm/" {
+	if devRegistry("alpha", "demo") != "https://example.org/npm/" {
 		t.Fatal("registry not configured")
 	}
 }
@@ -257,5 +257,26 @@ func TestDevEnvironmentInstallPaths(t *testing.T) {
 				t.Fatal(string(out), err)
 			}
 		})
+	}
+}
+
+func TestDevEnvironmentRegistryScope(t *testing.T) {
+	const key = "LOOPFORGE_DEV_NPM_REGISTRY_SCRM_SYSTEM"
+	t.Setenv("LOOPFORGE_DEV_NPM_REGISTRY", "")
+	t.Setenv(key, "https://registry.example/")
+	t.Setenv(key+"_PROJECT", "alpha")
+	for _, tc := range []struct{ project, app, want string }{
+		{"alpha", "scrm-system", "https://registry.example/"},
+		{"beta", "scrm-system", ""},
+		{"alpha", "huiyuan-system", ""},
+		{"alpha", "benefit-app", ""},
+	} {
+		if got := devRegistry(tc.project, tc.app); got != tc.want {
+			t.Errorf("%v: %q", tc, got)
+		}
+	}
+	t.Setenv(key+"_PROJECT", "")
+	if devRegistry("beta", "scrm-system") == "" {
+		t.Fatal("missing repository default")
 	}
 }

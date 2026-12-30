@@ -461,7 +461,7 @@ func (h *devEnvironmentHandlers) execute(k devKey, source devSource, user domain
 		return
 	}
 	progress("检查预览进程")
-	data, _ := json.Marshal(gin.H{"name": a.Name, "port": a.Port, "dir": dir, "registry": devRegistry(), "timeout": devLimit("LOOPFORGE_DEV_INSTALL_SECONDS", 900)})
+	data, _ := json.Marshal(gin.H{"name": a.Name, "port": a.Port, "dir": dir, "registry": devRegistry(k.Project, a.Name), "timeout": devLimit("LOOPFORGE_DEV_INSTALL_SECONDS", 900)})
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 	cmd := "exec python3 -c " + quote(devStart) + " " + quote(string(data)) + " " + quote(devServer)
 	service := "lf-" + a.Name
@@ -545,8 +545,17 @@ func (h *devEnvironmentHandlers) serves(run domain.Run, port int) bool {
 	return false
 }
 
-func devRegistry() string {
-	raw := strings.TrimSpace(os.Getenv("LOOPFORGE_DEV_NPM_REGISTRY"))
+// A repository override may be limited to a single project. The sandbox
+// still gives the checkout's own .npmrc precedence over this default.
+func devRegistry(project, app string) string {
+	key := "LOOPFORGE_DEV_NPM_REGISTRY"
+	scoped := key + "_" + strings.ToUpper(strings.ReplaceAll(app, "-", "_"))
+	if scope := strings.TrimSpace(os.Getenv(scoped + "_PROJECT")); scope == "" || scope == project {
+		if _, ok := os.LookupEnv(scoped); ok {
+			key = scoped
+		}
+	}
+	raw := strings.TrimSpace(os.Getenv(key))
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return ""

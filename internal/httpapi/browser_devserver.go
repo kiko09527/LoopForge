@@ -83,6 +83,10 @@ func (h *browserHandlers) devServerHost() gin.HandlerFunc {
 				c.Abort()
 				return
 			}
+			if recoverDevNavigation(c) {
+				c.Abort()
+				return
+			}
 			c.Next()
 			return
 		}
@@ -98,6 +102,39 @@ func (h *browserHandlers) devServerHost() gin.HandlerFunc {
 		h.proxyDevServer(c, runID, port, "/"+rest)
 		c.Abort()
 	}
+}
+
+var devPreviewQuery = regexp.MustCompile(`^previewEnv=[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`)
+
+// Reload during history shim bootstrap may omit both prefix and Referer.
+// Never guess a workspace or forward arbitrary query parameters to it.
+func recoverDevNavigation(c *gin.Context) bool {
+	r := c.Request
+	if r.Method != http.MethodGet || !strings.Contains(r.Header.Get("Accept"), "text/html") || !devPreviewQuery.MatchString(r.URL.RawQuery) {
+		return false
+	}
+	if dest := r.Header.Get("Sec-Fetch-Dest"); dest != "" && dest != "document" {
+		return false
+	}
+	if r.URL.EscapedPath() != "/home" && r.URL.EscapedPath() != "/user/login" {
+		return false
+	}
+	c.Header("Cache-Control", "no-store")
+	c.Header("Referrer-Policy", "no-referrer")
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(`<!doctype html><meta charset="utf-8">
+<title>恢复开发预览</title>
+<p>当前标签页没有可恢复的工作区。请<a href="/">返回 LoopForge</a>，从对应需求重新打开预览。</p>
+<script>
+try {
+  const port = location.pathname === "/home" ? "8085" : "8090";
+  const env = new URL(location.href).searchParams.get("previewEnv");
+  const root = sessionStorage.getItem("lf.preview:" + port + ":" + env);
+  if (/^\/devpreview\/run-[\w-]+\/(8085|8090)$/.test(root) && root.endsWith("/" + port)) {
+    location.replace(root + location.pathname + location.search + location.hash);
+  }
+} catch (_) {}
+</script>`))
+	return true
 }
 
 // devServerStrayTarget maps a request a dev page sent to a root path (module
@@ -328,7 +365,7 @@ func devServerRequestHeader(r *http.Request, prefix string, port int) map[string
 
 // devServerRewriteVersion tags the ETags of rewritten responses: a cached
 // copy rewritten by an older gateway must not be revalidated as current.
-const devServerRewriteVersion = "-af1"
+const devServerRewriteVersion = "-af2"
 
 func devServerETag(etag string) string {
 	if strings.HasSuffix(etag, `"`) {

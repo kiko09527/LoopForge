@@ -4,6 +4,14 @@
   var h = window.history;
   var loc = window.location;
   if (!root || !h || typeof h.pushState !== "function" || typeof h.replaceState !== "function") return;
+  // During SPA bootstrap the address temporarily loses its workspace.
+  // Remember it only in this tab, before strip() can run.
+  if (/^\/devpreview\/run-[\w-]+\/(8085|8090)$/.test(root)) {
+    try {
+      var env = new URL(loc.href).searchParams.get("previewEnv");
+      if (env) window.sessionStorage.setItem("lf.preview:" + root.split("/").pop() + ":" + env, root);
+    } catch (e) { /* Storage disabled. The recovery page offers a manual return. */ }
+  }
   var push = h.pushState;
   var replace = h.replaceState;
   var listen = window.addEventListener;

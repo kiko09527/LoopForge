@@ -214,10 +214,10 @@ func TestParseDevServerPath(t *testing.T) {
 }
 
 func TestDevServerETagsCarryTheRewriteVersion(t *testing.T) {
-	if got := devServerETag(`W/"12-abc"`); got != `W/"12-abc-af1"` {
+	if got := devServerETag(`W/"12-abc"`); got != `W/"12-abc-af2"` {
 		t.Fatal(got)
 	}
-	if got := devServerUpstreamETags([]string{`W/"12-abc-af1", "old"`, `"x-af1"`}); got != `W/"12-abc", "x"` {
+	if got := devServerUpstreamETags([]string{`W/"12-abc-af2", "old"`, `"x-af2"`}); got != `W/"12-abc", "x"` {
 		t.Fatal(got)
 	}
 	if got := devServerUpstreamETags([]string{`"old"`}); got != "" {
@@ -328,6 +328,31 @@ func TestParseDevFilePath(t *testing.T) {
 		run, file, ok := parseDevFilePath(tc.path)
 		if run != tc.run || file != tc.file || ok != tc.ok {
 			t.Fatalf("%s: %q %q %v", tc.path, run, file, ok)
+		}
+	}
+}
+
+func TestDevServerRecovery(t *testing.T) {
+	g := gin.New()
+	g.Use((&browserHandlers{}).devServerHost())
+	for _, tc := range []struct {
+		path, method, accept string
+		want                 int
+	}{
+		{"/home?previewEnv=app.local", "GET", "text/html", 200},
+		{"/user/login?previewEnv=store.local", "GET", "text/html", 200},
+		{"/home?previewEnv=app.local&ticket=private", "GET", "text/html", 404},
+		{"/home?previewEnv=app.local", "POST", "text/html", 404},
+		{"/home?previewEnv=app.local", "GET", "application/json", 404},
+		{"/home", "GET", "text/html", 404},
+		{"/other?previewEnv=x", "GET", "text/html", 404},
+	} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(tc.method, tc.path, nil)
+		r.Header.Set("Accept", tc.accept)
+		g.ServeHTTP(w, r)
+		if w.Code != tc.want || (w.Code == 200 && (w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Body.String(), "sessionStorage"))) {
+			t.Errorf("%+v got %d", tc, w.Code)
 		}
 	}
 }
