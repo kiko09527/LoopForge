@@ -280,3 +280,37 @@ func TestDevEnvironmentRegistryScope(t *testing.T) {
 		t.Fatal("missing repository default")
 	}
 }
+
+func TestDevEnvironmentRestartPort(t *testing.T) {
+	// Force the server side into TIME_WAIT by closing the accepted socket first.
+	cmd := exec.Command("python3", "-c", `
+import json, socket, subprocess, sys
+from pathlib import Path
+Path("app").mkdir()
+Path("bin").mkdir()
+for name in ("npm","node"):
+    path=Path("bin")/name
+    path.write_text("#!/bin/sh\necho "+name+" >> ../called\n")
+    path.chmod(0o700)
+with socket.socket() as server:
+    server.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+    server.bind(("127.0.0.1",0))
+    server.listen()
+    addr=server.getsockname()
+    cfg=json.dumps(dict(dir="app",name="test",port=addr[1],timeout=5))
+    args=[sys.executable,"-c",sys.argv[1],cfg,""]
+    assert subprocess.run(args).returncode != 0
+    assert not Path("called").exists()
+    with socket.create_connection(addr,timeout=3) as client:
+        conn,_=server.accept()
+        conn.close()
+        assert client.recv(1)==b""
+subprocess.run(args,check=True)
+assert Path("called").read_text()=="npm\nnode\n"
+`, devStart)
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), "PATH="+filepath.Join(cmd.Dir, "bin")+":"+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+}

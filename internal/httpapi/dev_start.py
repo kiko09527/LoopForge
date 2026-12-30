@@ -48,6 +48,8 @@ with log.absolute().open('wb',buffering=0) as output:
     try:
         if port:
             with socket.socket() as sock:
+                # Match Node's restart behavior without sharing a live listener.
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 sock.bind(('127.0.0.1',port))
         if not Path('node_modules/.bin/'+('webpack' if port else 'taro')).exists() or (port and '@lie-xyh/integral-page-sdk' in json.loads(Path('package.json').read_text()).get('dependencies',{}) and not Path('node_modules/@lie-xyh/integral-page-sdk/package.json').exists()):
             registry=cfg.get("registry")
