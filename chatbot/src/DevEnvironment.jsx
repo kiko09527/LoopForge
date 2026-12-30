@@ -13,6 +13,29 @@ export function externalPreview(app, live, env = import.meta.env) {
   const url = devServerURL(live.run, app.port, app.path);
   return url + (url.includes("?") ? "&" : "?") + new URLSearchParams({ previewEnv: hint });
 }
+function PreviewSignIn({ app }) {
+  if (!["scrm-system", "huiyuan-system"].includes(app.name)) return null;
+  const portal = import.meta.env.VITE_PREVIEW_SSO_PORTAL;
+  if (!portal) return null;
+  let url;
+  try {
+    url = new URL(portal);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null;
+  return (
+    <small>
+      <a href={url.href} target="_blank" rel="noopener noreferrer"
+        aria-label={app.title + "，SSO 登录"} style={{ color: "var(--accent)" }}>
+        SSO 登录 ↗
+      </a>{" "}
+      {app.name === "scrm-system" ? "在工作台选择「商家中心测试」，再选择企业。" : "在工作台选择对应的测试应用。"}
+      当前预览不会自动同步工作台登录状态。
+    </small>
+  );
+}
+
 function OpenExternal({ href, title }) {
   return (
     <a className="primary" target="_blank" rel="noopener noreferrer"
@@ -317,6 +340,7 @@ export default function DevEnvironment({ chat, commandRef }) {
                         </small>
                         {a.repository && (
                           <>
+                            <PreviewSignIn app={a} />
                             <label>
                               预览分支{" "}
                               <small>
