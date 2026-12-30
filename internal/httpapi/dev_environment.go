@@ -533,26 +533,29 @@ func devCheckout(ctx context.Context, root string, a devApp, branch string) (str
 	return dir, nil
 }
 
-func (h *devEnvironmentHandlers) serves(run domain.Run, port int) bool {
+func (h *devEnvironmentHandlers) managedPreview(run domain.Run, port int) (string, bool) {
 	name := map[int]string{8090: "scrm-system", 8085: "huiyuan-system"}[port]
 	if name == "" || !run.LiveWorkspace() {
-		return false
+		return "", false
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for k, v := range h.instances {
 		if k.Name == name && v.Run == run.ID && k.Project == run.ExecutionContext.ProjectID && v.Service == "lf-"+name && v.Status != "stopping" {
-			return true
+			return devProfileOrigin(k.Project, v.source.Session), true
 		}
 	}
-	return false
+	return "", false
 }
 
-// Only an administrator-selected project on its dedicated HTTPS origin can
+// Only an administrator-selected project or chat on its dedicated HTTPS origin can
 // opt in to the test application's display profile. Never infer it from
 // previewEnv, a branch name, a request header or a parent-domain suffix.
-func devProfileOrigin(project string) string {
-	if project == "" || project != os.Getenv("LOOPFORGE_DEV_PROFILE_PROJECT") {
+func devProfileOrigin(project, session string) string {
+	target := os.Getenv("LOOPFORGE_DEV_PROFILE_PROJECT")
+	chat := os.Getenv("LOOPFORGE_DEV_PROFILE_CHAT")
+	if project == "" || (target == "" && chat == "") ||
+		(target != "" && target != project) || (chat != "" && chat != session) {
 		return ""
 	}
 	raw := os.Getenv("LOOPFORGE_DEV_PROFILE_ORIGIN")

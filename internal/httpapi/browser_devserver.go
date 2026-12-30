@@ -193,7 +193,12 @@ func (h *browserHandlers) proxyDevServer(c *gin.Context, runID string, port int,
 	req := domain.BrowserRequest{Operation: "http", HTTP: &domain.BrowserHTTPRequest{
 		Port: port, Method: r.Method, Path: target, Header: devServerRequestHeader(r, prefix, port), Body: body,
 	}}
-	if h.devEnvs != nil && h.devEnvs.serves(run, port) {
+	var profileOrigin string
+	var managed bool
+	if h.devEnvs != nil {
+		profileOrigin, managed = h.devEnvs.managedPreview(run, port)
+	}
+	if managed {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 		defer cancel()
 		state, stream, e := h.engine.OpenLocalPreviewHTTP(ctx, run, req.HTTP)
@@ -205,7 +210,7 @@ func (h *browserHandlers) proxyDevServer(c *gin.Context, runID string, port int,
 			return
 		}
 		// This path already checked workspace membership and the live service.
-		c.Set("devProfileOrigin", devProfileOrigin(run.ExecutionContext.ProjectID))
+		c.Set("devProfileOrigin", profileOrigin)
 		writeWorkspacePreview(c, state, stream, prefix, port)
 		return
 	}
