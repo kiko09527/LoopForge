@@ -34,6 +34,19 @@ const opts = {
 };
 config.devServer = opts;
 config.watchOptions = opts.watchOptions;
+// Keep the loader outside the checkout, including on protected branches.
+if (port === 8085 || port === 8090) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lf-preview-"));
+  const loader = path.join(dir, "login.cjs");
+  fs.writeFileSync(loader, previewLoaderSource, { mode: 0o600 });
+  process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
+  const utils = path.resolve("src/utils/utils.js");
+  config.module.rules.unshift({
+    enforce: "pre",
+    test: (resource) => resource === utils,
+    loader,
+  });
+}
 const compiler = webpack(config);
 compiler.hooks.invalid.tap("LoopForge", () => report("building"));
 compiler.hooks.done.tap("LoopForge", (stats) => {

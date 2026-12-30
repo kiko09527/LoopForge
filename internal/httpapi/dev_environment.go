@@ -28,6 +28,9 @@ import (
 //go:embed dev_start.py
 var devStart string
 
+//go:embed dev_redirect.cjs
+var devRedirectLoader string
+
 //go:embed dev_server.cjs
 var devServer string
 
@@ -463,7 +466,7 @@ func (h *devEnvironmentHandlers) execute(k devKey, source devSource, user domain
 	progress("检查预览进程")
 	data, _ := json.Marshal(gin.H{"name": a.Name, "port": a.Port, "dir": dir, "registry": devRegistry(k.Project, a.Name), "timeout": devLimit("LOOPFORGE_DEV_INSTALL_SECONDS", 900)})
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
-	cmd := "exec python3 -c " + quote(devStart) + " " + quote(string(data)) + " " + quote(devServer)
+	cmd := "exec python3 -c " + quote(devStart) + " " + quote(string(data)) + " " + quote("const previewLoaderSource = " + strconv.Quote(devRedirectLoader) + ";\n" + devServer)
 	service := "lf-" + a.Name
 	if _, e := h.engine.WorkspacePreviewService(ctx, run, domain.WorkspacePreviewServiceRequest{Operation: "stop", Name: service}); e != nil {
 		err = devPreviewError(run.ID, a.Name, "检查预览进程", ctx, e)
