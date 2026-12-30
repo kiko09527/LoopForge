@@ -204,6 +204,8 @@ func (h *browserHandlers) proxyDevServer(c *gin.Context, runID string, port int,
 			devServerFail(c, http.StatusBadGateway, "工作区预览连接失败，请检查工程运行状态", true)
 			return
 		}
+		// This path already checked workspace membership and the live service.
+		c.Set("devProfileOrigin", devProfileOrigin(run.ExecutionContext.ProjectID))
 		writeWorkspacePreview(c, state, stream, prefix, port)
 		return
 	}
@@ -365,7 +367,7 @@ func devServerRequestHeader(r *http.Request, prefix string, port int) map[string
 
 // devServerRewriteVersion tags the ETags of rewritten responses: a cached
 // copy rewritten by an older gateway must not be revalidated as current.
-const devServerRewriteVersion = "-af2"
+const devServerRewriteVersion = "-af3"
 
 func devServerETag(etag string) string {
 	if strings.HasSuffix(etag, `"`) {
@@ -423,7 +425,8 @@ func writeDevServerResponse(c *gin.Context, res *domain.BrowserHTTPResponse, pre
 		mediaType := strings.ToLower(strings.TrimSpace(strings.Split(header.Get("Content-Type"), ";")[0]))
 		switch mediaType {
 		case "text/html", "application/xhtml+xml":
-			body = preview.RewriteDevServerHTML(body, prefix, port)
+			body = preview.RewriteDevServerHTMLWithProfile(body, prefix, port, c.GetString("devProfileOrigin"))
+			header.Set("Cache-Control", "private, no-store")
 		case "text/javascript", "application/javascript", "application/x-javascript", "text/ecmascript", "application/ecmascript":
 			body = preview.RewriteDevServerScript(body, prefix)
 		case "text/css":

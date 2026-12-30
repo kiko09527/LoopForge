@@ -8,6 +8,39 @@
   var loc = window.location;
   if (window.__AGENTFLOW_DEV_SERVER__) return;
   window.__AGENTFLOW_DEV_SERVER__ = { prefix: root, port: Number(port) };
+  // The two business apps keep non-authoritative display metadata in U_T.
+  // Project only public fields before cookie scoping. The gateway still
+  // authenticates every API request using browser-managed cookies.
+  function profileID(id) {
+    return (typeof id === "string" && /^[a-zA-Z0-9_-]{1,80}$/.test(id)) ||
+      (Number.isSafeInteger(id) && id > 0);
+  }
+  function displayProfile() {
+    var origin = __AF_PROFILE_ORIGIN__;
+    if (!origin || loc.protocol !== "https:" || loc.origin !== origin ||
+        (port !== "8085" && port !== "8090") || window.top !== window) return;
+    try {
+      var entries = document.cookie.split(/;\s*/).filter(function (v) { return v.indexOf("U_T=") === 0; });
+      if (entries.length !== 1 || entries[0].length > 4096) return;
+      var data = JSON.parse(decodeURIComponent(entries[0].slice(4)));
+      var id = data.userId;
+      if (!profileID(id)) return;
+      var profile = { userId: id };
+      if (typeof data.name === "string") profile.name = data.name.slice(0, 100);
+      if (port === "8090") {
+        // The store selector parses a JSON string, even for accounts with no roles.
+        if (profileID(data.businessId)) profile.businessId = data.businessId;
+        profile.roles = "[]";
+        try {
+          var roles = typeof data.roles === "string" ? JSON.parse(data.roles) : data.roles;
+          if (Array.isArray(roles) && roles.every(profileID)) profile.roles = JSON.stringify(roles);
+        } catch (_) { /* Invalid optional role list. */ }
+      }
+      return Object.freeze(profile);
+    } catch (_) { /* Missing or invalid profile: keep the standard sign-in flow. */ }
+  }
+  var profile = displayProfile();
+  if (profile) window.__AGENTFLOW_DEV_SERVER__.displayProfile = profile;
   var localHosts = { localhost: 1, "127.0.0.1": 1, "0.0.0.0": 1, "[::1]": 1 };
   function inside(path) {
     return path === root || path.indexOf(root + "/") === 0;

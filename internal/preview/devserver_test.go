@@ -96,3 +96,17 @@ func TestDevServerCookiePrefixSeparatesRunsOnOnePort(t *testing.T) {
 		t.Fatalf("intercept script must carry the run's cookie namespace")
 	}
 }
+
+func TestDevServerDisplayProfileOptIn(t *testing.T) {
+	body := []byte("<html><head></head></html>")
+	prefix := "/devpreview/run-a/8085"
+	origin := "https://preview.example.org"
+	regular := string(RewriteDevServerHTML(body, prefix, 8085))
+	selected := string(RewriteDevServerHTMLWithProfile(body, prefix, 8085, origin))
+	if !strings.Contains(regular, `var origin = "";`) || !strings.Contains(selected, `var origin = "https://preview.example.org";`) {
+		t.Fatal("expected origin binding only for selected service")
+	}
+	if strings.Contains(selected, "__AF_PROFILE_ORIGIN__") || strings.Contains(regular, "__AF_PROFILE_ORIGIN__") {
+		t.Fatal("unexpanded profile setting")
+	}
+}

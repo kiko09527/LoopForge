@@ -26,7 +26,13 @@ module.exports = function previewLoginLoader(source) {
     return true;
   }
   const redirect = /location\.href\s*=\s*type\s*==\s*1\s*\?\s*loginUrl\(\)\s*:\s*getLoginUrl\(\)\s*;/g;
-  return source.replace(redirect, statement =>
+  // The managed apps both decode U_T in getTokenInfo. Keep any scoped
+  // profile first, and leave the normal unauthenticated path untouched.
+  const profileRead = /(function getTokenInfo\([^)]*\)\s*\{\s*const token = getCookie\(['"]U_T['"]\);)/;
+  return source.replace(profileRead, `$1
+    if (!token && window.__AGENTFLOW_DEV_SERVER__ && window.__AGENTFLOW_DEV_SERVER__.displayProfile) {
+      return { ...window.__AGENTFLOW_DEV_SERVER__.displayProfile };
+    }`).replace(redirect, statement =>
     "if (!(" + stopRepeatedLogin.toString() + ")()) { " + statement + " }"
   ).replace(
     /(\?redirectURL=\$\{encodeURIComponent\()location\.origin(\)\})/g,

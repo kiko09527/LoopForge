@@ -548,6 +548,21 @@ func (h *devEnvironmentHandlers) serves(run domain.Run, port int) bool {
 	return false
 }
 
+// Only an administrator-selected project on its dedicated HTTPS origin can
+// opt in to the test application's display profile. Never infer it from
+// previewEnv, a branch name, a request header or a parent-domain suffix.
+func devProfileOrigin(project string) string {
+	if project == "" || project != os.Getenv("LOOPFORGE_DEV_PROFILE_PROJECT") {
+		return ""
+	}
+	raw := os.Getenv("LOOPFORGE_DEV_PROFILE_ORIGIN")
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || raw != "https://"+u.Host {
+		return ""
+	}
+	return raw
+}
+
 // A repository override may be limited to a single project. The sandbox
 // still gives the checkout's own .npmrc precedence over this default.
 func devRegistry(project, app string) string {

@@ -32,6 +32,12 @@ var devServerScriptRe = regexp.MustCompile(`(?is)(<script\b[^>]*>)(.*?)(</script
 // does) would evaluate the module a second time. Requests that still go to
 // root paths are redirected under the prefix by the gateway.
 func RewriteDevServerHTML(body []byte, prefix string, port int) []byte {
+	return RewriteDevServerHTMLWithProfile(body, prefix, port, "")
+}
+
+// RewriteDevServerHTMLWithProfile binds the optional browser-side profile
+// adapter to a deployment origin. No per-user data is embedded in HTML.
+func RewriteDevServerHTMLWithProfile(body []byte, prefix string, port int, origin string) []byte {
 	if len(body) > maxRewrittenHTML {
 		return body
 	}
@@ -46,7 +52,7 @@ func RewriteDevServerHTML(body []byte, prefix string, port int) []byte {
 	})
 	html = rewriteRootRelativeRefs(html, prefix)
 	html = rewriteCSSURLs(html, prefix)
-	html = injectDevServerIntercept(html, prefix, port)
+	html = injectDevServerInterceptWithProfile(html, prefix, port, origin)
 	html = injectPreviewHistory(html, prefix, true)
 	return []byte(html)
 }
@@ -111,6 +117,10 @@ func DevServerCookiePrefix(prefix string) string {
 }
 
 func injectDevServerIntercept(html, prefix string, port int) string {
+	return injectDevServerInterceptWithProfile(html, prefix, port, "")
+}
+
+func injectDevServerInterceptWithProfile(html, prefix string, port int, origin string) string {
 	if strings.Contains(html, `data-af-dev-server`) || strings.Contains(devServerInterceptJS, "</script>") {
 		return html
 	}
@@ -118,9 +128,10 @@ func injectDevServerIntercept(html, prefix string, port int) string {
 	if err != nil {
 		return html
 	}
+	originJSON, _ := json.Marshal(origin)
 	cookieJSON, _ := json.Marshal(DevServerCookiePrefix(prefix))
 	script := strings.NewReplacer("__AF_PREFIX__", string(prefixJSON), "__AF_PORT__", strconv.Itoa(port),
-		"__AF_COOKIE__", string(cookieJSON)).Replace(devServerInterceptJS)
+		"__AF_COOKIE__", string(cookieJSON), "__AF_PROFILE_ORIGIN__", string(originJSON)).Replace(devServerInterceptJS)
 	tag := `<script data-af-dev-server>` + script + `</script>`
 	// First thing in the document: module scripts and inline boot code must
 	// already see the patched fetch/WebSocket.

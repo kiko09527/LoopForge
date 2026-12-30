@@ -314,3 +314,18 @@ assert Path("called").read_text()=="npm\nnode\n"
 		t.Fatal(err, string(out))
 	}
 }
+
+func TestDevProfileOrigin(t *testing.T) {
+	t.Setenv("LOOPFORGE_DEV_PROFILE_PROJECT", "selected")
+	const origin = "https://preview.example.org"
+	t.Setenv("LOOPFORGE_DEV_PROFILE_ORIGIN", origin)
+	if devProfileOrigin("selected") != origin || devProfileOrigin("other") != "" || devProfileOrigin("") != "" {
+		t.Fatal("profile must be restricted to the configured project")
+	}
+	for _, invalid := range []string{"", "http://preview.example.org", "https://user@example.org", "https://example.org/path", "https://example.org?q", "https://example.org#test"} {
+		t.Setenv("LOOPFORGE_DEV_PROFILE_ORIGIN", invalid)
+		if devProfileOrigin("selected") != "" {
+			t.Errorf("accepted invalid origin %q", invalid)
+		}
+	}
+}
