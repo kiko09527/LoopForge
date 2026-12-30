@@ -11,7 +11,19 @@ export function externalPreview(app, live, env = import.meta.env) {
     : app?.name === "huiyuan-system" ? env.VITE_PREVIEW_HUIYUAN_ENV : "";
   if (!hint || !live?.run || !app.port) return "";
   const url = devServerURL(live.run, app.port, app.path);
-  return url + (url.includes("?") ? "&" : "?") + new URLSearchParams({ previewEnv: hint });
+  // Only deployment configuration may select a trusted preview gateway.
+  // It must authenticate the viewer and route this exact workspace path.
+  const gateway = app.name === "scrm-system" ? env.VITE_PREVIEW_SCRM_ORIGIN
+    : env.VITE_PREVIEW_HUIYUAN_ORIGIN;
+  let origin = "";
+  if (gateway) {
+    try {
+      const u = new URL(gateway);
+      if (u.protocol === "https:" && !u.username && !u.password &&
+          u.pathname === "/" && !u.search && !u.hash) origin = u.origin;
+    } catch { /* Keep the workspace URL on this platform. */ }
+  }
+  return origin + url + (url.includes("?") ? "&" : "?") + new URLSearchParams({ previewEnv: hint });
 }
 function OpenExternal({ href, title }) {
   return (
@@ -258,7 +270,7 @@ export default function DevEnvironment({ chat, commandRef }) {
                   {externalPreview(current, live) ? (
                     <div className="lf-dev-actions">
                       <OpenExternal href={externalPreview(current, live)} title={current.title} />
-                      <small>请在新标签页完成测试环境登录。</small>
+                      <small>将在新标签页打开当前分支。</small>
                     </div>
                   ) : (
                   <>

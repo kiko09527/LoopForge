@@ -1,7 +1,7 @@
 import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import DevEnvironment from "../src/DevEnvironment";
+import DevEnvironment, { externalPreview } from "../src/DevEnvironment";
 import { api, write } from "../src/api";
 vi.mock("../src/api", () => ({
   api: vi.fn(),
@@ -92,5 +92,25 @@ test("opens test SSO in its own tab under the correct workspace", async () => {
     expect(links.every(a => a.target === "_blank" && a.rel.includes("noopener"))).toBe(true);
   } finally {
     vi.unstubAllEnvs();
+  }
+});
+
+test("routes each preview to its configured gateway and preserves the selected run", () => {
+  const env = {
+    VITE_PREVIEW_SCRM_ENV: "shop-local.example.org",
+    VITE_PREVIEW_SCRM_ORIGIN: "https://shop-preview.example.org/",
+    VITE_PREVIEW_HUIYUAN_ENV: "admin-local.example.org",
+    VITE_PREVIEW_HUIYUAN_ORIGIN: "https://admin-preview.example.org",
+  };
+  for (const run of ["run-one", "run-two"]) {
+    expect(externalPreview(app, { run }, env)).toBe(
+      `https://shop-preview.example.org/devpreview/${run}/8090/user/login?previewEnv=shop-local.example.org`);
+    const admin = { name: "huiyuan-system", port: 8085, path: "/home" };
+    expect(externalPreview(admin, { run }, env)).toBe(
+      `https://admin-preview.example.org/devpreview/${run}/8085/home?previewEnv=admin-local.example.org`);
+  }
+  for (const value of ["http://test.example", "https://a@b", "/path", "https://a/path", "https://a?x=1", "https://a/#a"]) {
+    expect(externalPreview(app, { run: "run-a" }, { ...env, VITE_PREVIEW_SCRM_ORIGIN: value }))
+      .toMatch(/^\/devpreview\/run-a\/8090\//);
   }
 });
