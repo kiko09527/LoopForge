@@ -12,6 +12,9 @@ import (
 //go:embed devserver_intercept.js
 var devServerInterceptJS string
 
+//go:embed dev_reload.js
+var devReloadJS string
+
 // devServerScriptMax bounds rewritten scripts; pre-bundled dependencies of a
 // dev server are larger than built HTML.
 const devServerScriptMax = 16 << 20
@@ -32,12 +35,12 @@ var devServerScriptRe = regexp.MustCompile(`(?is)(<script\b[^>]*>)(.*?)(</script
 // does) would evaluate the module a second time. Requests that still go to
 // root paths are redirected under the prefix by the gateway.
 func RewriteDevServerHTML(body []byte, prefix string, port int) []byte {
-	return RewriteDevServerHTMLWithProfile(body, prefix, port, "")
+	return RewriteDevServerHTMLWithProfile(body, prefix, port, "", "")
 }
 
 // RewriteDevServerHTMLWithProfile binds the optional browser-side profile
 // adapter to a deployment origin. No per-user data is embedded in HTML.
-func RewriteDevServerHTMLWithProfile(body []byte, prefix string, port int, origin string) []byte {
+func RewriteDevServerHTMLWithProfile(body []byte, prefix string, port int, origin, hash string) []byte {
 	if len(body) > maxRewrittenHTML {
 		return body
 	}
@@ -52,7 +55,7 @@ func RewriteDevServerHTMLWithProfile(body []byte, prefix string, port int, origi
 	})
 	html = rewriteRootRelativeRefs(html, prefix)
 	html = rewriteCSSURLs(html, prefix)
-	html = injectDevServerInterceptWithProfile(html, prefix, port, origin)
+	html = injectDevServerInterceptWithProfile(html, prefix, port, origin, hash)
 	html = injectPreviewHistory(html, prefix, true)
 	return []byte(html)
 }
@@ -117,10 +120,10 @@ func DevServerCookiePrefix(prefix string) string {
 }
 
 func injectDevServerIntercept(html, prefix string, port int) string {
-	return injectDevServerInterceptWithProfile(html, prefix, port, "")
+	return injectDevServerInterceptWithProfile(html, prefix, port, "", "")
 }
 
-func injectDevServerInterceptWithProfile(html, prefix string, port int, origin string) string {
+func injectDevServerInterceptWithProfile(html, prefix string, port int, origin, hash string) string {
 	if strings.Contains(html, `data-af-dev-server`) || strings.Contains(devServerInterceptJS, "</script>") {
 		return html
 	}
@@ -132,6 +135,10 @@ func injectDevServerInterceptWithProfile(html, prefix string, port int, origin s
 	cookieJSON, _ := json.Marshal(DevServerCookiePrefix(prefix))
 	script := strings.NewReplacer("__AF_PREFIX__", string(prefixJSON), "__AF_PORT__", strconv.Itoa(port),
 		"__AF_COOKIE__", string(cookieJSON), "__AF_PROFILE_ORIGIN__", string(originJSON)).Replace(devServerInterceptJS)
+	if hash != "" {
+		hashJSON, _ := json.Marshal(hash)
+		script = strings.NewReplacer("__AF_PREFIX__", string(prefixJSON), "__AF_HASH__", string(hashJSON)).Replace(devReloadJS) + "\n" + script
+	}
 	tag := `<script data-af-dev-server>` + script + `</script>`
 	// First thing in the document: module scripts and inline boot code must
 	// already see the patched fetch/WebSocket.

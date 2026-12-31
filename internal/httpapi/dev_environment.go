@@ -35,6 +35,8 @@ var devRedirectLoader string
 var devServer string
 
 type devApp struct {
+	Limit      int    `json:"limit"`
+	Used       int    `json:"used"`
 	Name       string `json:"name"`
 	Title      string `json:"title"`
 	Port       int    `json:"port"`
@@ -53,6 +55,7 @@ type devSource struct {
 	Session     string
 }
 type devInstance struct {
+	claim    string
 	source   devSource
 	Run      string    `json:"run"`
 	Branch   string    `json:"branch"`
@@ -184,11 +187,20 @@ func (h *devEnvironmentHandlers) handle(c *gin.Context) {
 			return
 		}
 		state := map[string]devInstance{}
-		for _, app := range apps {
+		h.mu.Lock()
+		snapshot := make(map[devKey]devInstance, len(h.instances))
+		usage := make(map[string]int)
+		for k, v := range h.instances {
+			snapshot[k] = v
+			if v.occupiesSlot() {
+				usage[k.Name]++
+			}
+		}
+		h.mu.Unlock()
+		for i, app := range apps {
+			apps[i].Limit, apps[i].Used = devAppLimit(app.Name), usage[app.Name]
 			key.Name = app.Name
-			h.mu.Lock()
-			v, exists := h.instances[key]
-			h.mu.Unlock()
+			v, exists := snapshot[key]
 			if !exists {
 				continue
 			}
@@ -262,24 +274,9 @@ func (h *devEnvironmentHandlers) handle(c *gin.Context) {
 		return
 	}
 	if !stop {
-		users, total := 0, 0
-		for k, v := range h.instances {
-			if k == key || (v.Error != "" && v.Run == "") {
-				continue
-			}
-			if v.source.Session == source.Session && v.source.Owner == source.Owner && (k.Issue != key.Issue || k.Project != key.Project) {
-				h.mu.Unlock()
-				c.JSON(409, gin.H{"error": "此会话仍有其他需求的环境，请使用新对话"})
-				return
-			}
-			total++
-			if v.source.User == user.ID {
-				users++
-			}
-		}
-		if users >= devLimit("LOOPFORGE_DEV_PER_USER", 3) || total >= devLimit("LOOPFORGE_DEV_TOTAL", 10) {
+		if err := h.checkCapacity(key, source, app); err != nil {
 			h.mu.Unlock()
-			c.JSON(409, gin.H{"error": "已达开发环境并发上限，请停止闲置服务"})
+			c.JSON(409, gin.H{"error": err.Error()})
 			return
 		}
 	}
@@ -364,7 +361,9 @@ func (h *devEnvironmentHandlers) execute(k devKey, source devSource, user domain
 		if old.Run != "" {
 			old.Progress = ""
 			old.Status = "error"
-			old.Error = err.Error()
+			if old.Error != devExited {
+				old.Error = err.Error()
+			}
 			h.instances[k] = old
 			return
 		}
@@ -424,6 +423,9 @@ func (h *devEnvironmentHandlers) execute(k devKey, source devSource, user domain
 	run, found := h.repo.RunState(conv.WorkspaceRunID)
 	if !found || !run.IsWorkspace() || run.CancelRequested || !conversationMayBind(conv, run, k.Project) || h.engine.RunUsesNativeSandbox(run) {
 		err = errors.New("需要项目对话的 Docker 工作区，请检查执行环境")
+		return
+	}
+	if err = h.claimRun(k, run.ID); err != nil {
 		return
 	}
 	turn := newAssistantWorkspaceTurn(h.engine, cancel)
@@ -534,18 +536,39 @@ func devCheckout(ctx context.Context, root string, a devApp, branch string) (str
 }
 
 func (h *devEnvironmentHandlers) managedPreview(run domain.Run, port int) (string, bool) {
+	k, v, ok := h.lookupPreview(run, port)
+	if !ok || v.Status == "stopping" {
+		return "", false
+	}
+	return devProfileOrigin(k.Project, v.source.Session), true
+}
+
+func (h *devEnvironmentHandlers) buildState(run domain.Run, port int) (devInstance, bool) {
+	k, v, ok := h.lookupPreview(run, port)
+	if !ok || !h.bound(k, v, run) {
+		return devInstance{}, false
+	}
+	if v.Status != "starting" && v.Status != "stopping" && v.Error == "" {
+		if root, reason := h.engine.LocalRunWorkspace(run); reason == "" {
+			readDevState(root, k.Name, &v, false, domain.User{})
+		}
+	}
+	return v, true
+}
+
+func (h *devEnvironmentHandlers) lookupPreview(run domain.Run, port int) (devKey, devInstance, bool) {
 	name := map[int]string{8090: "scrm-system", 8085: "huiyuan-system"}[port]
 	if name == "" || !run.LiveWorkspace() {
-		return "", false
+		return devKey{}, devInstance{}, false
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for k, v := range h.instances {
-		if k.Name == name && v.Run == run.ID && k.Project == run.ExecutionContext.ProjectID && v.Service == "lf-"+name && v.Status != "stopping" {
-			return devProfileOrigin(k.Project, v.source.Session), true
+		if k.Name == name && v.Run == run.ID && k.Project == run.ExecutionContext.ProjectID && v.Service == "lf-"+name {
+			return k, v, true
 		}
 	}
-	return "", false
+	return devKey{}, devInstance{}, false
 }
 
 // Only an administrator-selected project or chat on its dedicated HTTPS origin can
@@ -611,7 +634,7 @@ func (h *devEnvironmentHandlers) sweep(ctx context.Context) {
 		h.mu.Unlock()
 		for k, v := range items {
 			var expired bool
-			if v.Run == "" || v.Error == "服务进程已退出，请查看日志并重启" {
+			if v.Run == "" || v.Error == devExited {
 				expired = time.Since(v.Last) > 10*time.Minute
 			} else {
 				run, ok := h.repo.RunState(v.Run)
@@ -628,7 +651,7 @@ func (h *devEnvironmentHandlers) sweep(ctx context.Context) {
 								if state.Status == "exited" {
 									v.Last = time.Now()
 									v.Status = "error"
-									v.Error = "服务进程已退出，请查看日志并重启"
+									v.Error = devExited
 									h.instances[k] = v
 								} else {
 									delete(h.instances, k)

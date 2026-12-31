@@ -173,7 +173,11 @@ func devServerStrayTarget(r *http.Request) (string, bool) {
 func (h *browserHandlers) proxyDevServer(c *gin.Context, runID string, port int, path string) {
 	r := c.Request
 	if websocket.IsWebSocketUpgrade(r) {
-		devServerFail(c, http.StatusNotImplemented, "开发服务器的实时连接（如热更新）暂不支持，修改代码后请刷新页面", false)
+		devServerFail(c, http.StatusNotImplemented, "预览暂不支持 WebSocket 连接", false)
+		return
+	}
+	if path == "/__lf_build" && (port == 8085 || port == 8090) && r.Method == http.MethodGet {
+		h.previewBuild(c, runID, port)
 		return
 	}
 	run, ok := h.devServerRun(c, runID)
@@ -199,6 +203,15 @@ func (h *browserHandlers) proxyDevServer(c *gin.Context, runID string, port int,
 		profileOrigin, managed = h.devEnvs.managedPreview(run, port)
 	}
 	if managed {
+		if r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") {
+			if v, valid := h.devEnvs.buildState(run, port); valid {
+				hash := v.Hash
+				if hash == "" || v.Status != "ready" {
+					hash = "pending"
+				}
+				c.Set("devBuildHash", hash)
+			}
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 		defer cancel()
 		state, stream, e := h.engine.OpenLocalPreviewHTTP(ctx, run, req.HTTP)
@@ -224,6 +237,30 @@ func (h *browserHandlers) proxyDevServer(c *gin.Context, runID string, port int,
 // devServerRun resolves the run of a preview request for a user who may
 // drive its workspace; otherwise it answers the request itself.
 func (h *browserHandlers) devServerRun(c *gin.Context, runID string) (domain.Run, bool) {
+	run, ok := h.authorizeDevRun(c, runID)
+	if ok {
+		h.touchWorkspace(run.ID)
+	}
+	return run, ok
+}
+
+// Background checks must not keep an idle workspace alive.
+func (h *browserHandlers) previewBuild(c *gin.Context, runID string, port int) {
+	c.Header("Cache-Control", "private, no-store")
+	run, ok := h.authorizeDevRun(c, runID)
+	if !ok {
+		return
+	}
+	if h.devEnvs != nil {
+		if v, valid := h.devEnvs.buildState(run, port); valid {
+			c.JSON(http.StatusOK, gin.H{"status": v.Status, "hash": v.Hash})
+			return
+		}
+	}
+	c.Status(http.StatusGone)
+}
+
+func (h *browserHandlers) authorizeDevRun(c *gin.Context, runID string) (domain.Run, bool) {
 	r := c.Request
 	run, ok := h.repo.RunState(runID)
 	if !ok {
@@ -239,7 +276,6 @@ func (h *browserHandlers) devServerRun(c *gin.Context, runID string) (domain.Run
 		devServerFail(c, http.StatusForbidden, "无权访问该任务的开发服务器", false)
 		return domain.Run{}, false
 	}
-	h.touchWorkspace(run.ID)
 	return run, true
 }
 
@@ -430,7 +466,7 @@ func writeDevServerResponse(c *gin.Context, res *domain.BrowserHTTPResponse, pre
 		mediaType := strings.ToLower(strings.TrimSpace(strings.Split(header.Get("Content-Type"), ";")[0]))
 		switch mediaType {
 		case "text/html", "application/xhtml+xml":
-			body = preview.RewriteDevServerHTMLWithProfile(body, prefix, port, c.GetString("devProfileOrigin"))
+			body = preview.RewriteDevServerHTMLWithProfile(body, prefix, port, c.GetString("devProfileOrigin"), c.GetString("devBuildHash"))
 			header.Set("Cache-Control", "private, no-store")
 		case "text/javascript", "application/javascript", "application/x-javascript", "text/ecmascript", "application/ecmascript":
 			body = preview.RewriteDevServerScript(body, prefix)

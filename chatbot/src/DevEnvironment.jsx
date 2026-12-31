@@ -258,7 +258,7 @@ export default function DevEnvironment({ chat, commandRef }) {
                 <strong>
                   #{data.number}　{data.title}
                 </strong>
-                <p>同一需求的项目成员共享环境。切换分支、重启或停止会影响其他成员，预览分支不改变需求关联。</p>
+                <p>不同需求独立运行，同一需求共用环境。Web 预览编译成功后自动刷新。切换分支、重启或停止会影响其他成员，预览分支不改变需求关联。</p>
               </div>
               {current && live ? (
                 <>
@@ -270,7 +270,7 @@ export default function DevEnvironment({ chat, commandRef }) {
                   {externalPreview(current, live) ? (
                     <div className="lf-dev-actions">
                       <OpenExternal href={externalPreview(current, live)} title={current.title} />
-                      <small>将在新标签页打开当前分支。</small>
+                      <small>新标签页将在代码编译成功后自动刷新。</small>
                     </div>
                   ) : (
                   <>
@@ -326,6 +326,7 @@ export default function DevEnvironment({ chat, commandRef }) {
                         <small>
                           {k} ·{" "}
                           {a.port ? "Web · " + a.port : "微信小程序 · 仅编译"}
+                          {a.limit > 0 && ` · 全站占用 ${a.used}/${a.limit}`}
                         </small>
                         {a.repository && (
                           <>

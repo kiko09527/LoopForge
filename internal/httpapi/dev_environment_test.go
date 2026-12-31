@@ -153,6 +153,21 @@ func TestDevEnvironment(t *testing.T) {
 	if !d.bound(key, v, run) {
 		t.Fatal("shared workspace binding not recognized")
 	}
+	browser.devEnvs = d
+	v.Status, v.Service, v.Dir = "starting", "lf-scrm-system", "private-directory"
+	d.instances[key] = v
+	for _, tc := range []struct {
+		who  domain.User
+		port int
+		code int
+	}{{member, 8090, 200}, {member, 8085, 410}, {outsider, 8090, 403}, {viewer, 8090, 403}} {
+		c, w := workbenchContext(tc.who, "GET", devServerPrefix(run.ID, tc.port)+"/__lf_build", bytes.NewBuffer(nil))
+		browser.proxyDevServer(c, run.ID, tc.port, "/__lf_build")
+		c.Writer.WriteHeaderNow()
+		if w.Code != tc.code || strings.Contains(w.Body.String(), v.Dir) || (tc.code == 200 && !strings.Contains(w.Body.String(), "starting")) {
+			t.Fatalf("unexpected build response: %d %s", w.Code, w.Body.String())
+		}
+	}
 	key.Issue = "need2"
 	if d.bound(key, v, run) {
 		t.Fatal("workspace shared across requirements")
@@ -168,7 +183,8 @@ func TestDevCheckout(t *testing.T) {
 			t.Fatalf("%s %v", b, e)
 		}
 	}
-	git(remote, "init", "-b", "master")
+	git(remote, "init")
+	git(remote, "symbolic-ref", "HEAD", "refs/heads/master")
 	git(remote, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "base")
 	git(remote, "branch", "Feature-R1")
 	a := devApp{Name: "demo", Remote: remote}
@@ -179,6 +195,14 @@ func TestDevCheckout(t *testing.T) {
 	f := filepath.Join(root, first, "unsaved.js")
 	if err = os.WriteFile(f, []byte("pending"), 0600); err != nil {
 		t.Fatal(err)
+	}
+	secondRoot := t.TempDir()
+	second, err := devCheckout(context.Background(), secondRoot, a, "master")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(secondRoot, second, "unsaved.js")); !os.IsNotExist(err) {
+		t.Fatal("edit visible in another requirement")
 	}
 	other, err := devCheckout(context.Background(), root, a, "master")
 	if err != nil || first == other {

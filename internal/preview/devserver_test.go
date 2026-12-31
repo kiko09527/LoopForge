@@ -102,9 +102,12 @@ func TestDevServerDisplayProfileOptIn(t *testing.T) {
 	prefix := "/devpreview/run-a/8085"
 	origin := "https://preview.example.org"
 	regular := string(RewriteDevServerHTML(body, prefix, 8085))
-	selected := string(RewriteDevServerHTMLWithProfile(body, prefix, 8085, origin))
+	selected := string(RewriteDevServerHTMLWithProfile(body, prefix, 8085, origin, "build-a"))
 	if !strings.Contains(regular, `var origin = "";`) || !strings.Contains(selected, `var origin = "https://preview.example.org";`) {
 		t.Fatal("expected origin binding only for selected service")
+	}
+	if strings.Contains(regular, "/__lf_build") || !strings.Contains(selected, `})("/devpreview/run-a/8085", "build-a");`) {
+		t.Fatal("only managed HTML should monitor the initial workspace build")
 	}
 	if strings.Contains(selected, "__AF_PROFILE_ORIGIN__") || strings.Contains(regular, "__AF_PROFILE_ORIGIN__") {
 		t.Fatal("unexpanded profile setting")

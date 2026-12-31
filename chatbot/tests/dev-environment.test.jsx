@@ -12,6 +12,8 @@ const chat = { session: { id: "chat1" } };
 const app = {
   name: "scrm-system",
   title: "商家中心",
+  used: 2,
+  limit: 4,
   repository: "repo",
   port: 8090,
   path: "/user/login",
@@ -26,6 +28,7 @@ test("uses requirement scope and lets users override the preview branch", async 
   render(<DevEnvironment chat={chat} />);
   fireEvent.click(screen.getByLabelText("开发环境"));
   const input = await screen.findByLabelText("商家中心预览分支");
+  expect(screen.getByText(/全站占用 2\/4/)).toBeTruthy();
   expect(input.value).toBe("master");
   fireEvent.focus(input);
   fireEvent.change(input, { target: { value: "Feature-R2" } });
@@ -54,7 +57,7 @@ test("uses the matching workspace and keeps the page on build errors", async () 
   render(<DevEnvironment chat={chat} />);
   fireEvent.click(screen.getByLabelText("开发环境"));
   fireEvent.click(await screen.findByText("打开预览"));
-  expect(screen.getByText(/同一需求的项目成员共享环境/)).toBeTruthy();
+  expect(screen.getByText(/不同需求独立运行/)).toBeTruthy();
   const frame = screen.getByTitle("商家中心预览");
   expect(frame.getAttribute("src")).toBe("/devpreview/run-one/8090/user/login");
   live.status = "error";
