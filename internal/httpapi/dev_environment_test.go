@@ -394,3 +394,37 @@ func TestDevDiagnostic(t *testing.T) {
 		}
 	}
 }
+
+func TestDevMiniLockedDependenciesAndWatcherExit(t *testing.T) {
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"app/package.json":                      `{"devDependencies":{"@tarojs/cli":"3.6.15","webpack":"^5.88.2"}}`,
+		"app/yarn.lock":                         "webpack@^5.88.2:\n  version \"5.89.0\"\nenhanced-resolve@^5.15.0, enhanced-resolve@^5.7.0:\n  version \"5.15.0\"\n",
+		"app/node_modules/.bin/taro":            "",
+		"app/node_modules/webpack/package.json": `{"version":"5.114.5"}`,
+		"bin/npm":                               "#!/bin/sh\necho \"$@\" >> ../called\n",
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("python3", "-c", devStart, `{"dir":"app","name":"benefit-app","port":0,"timeout":5}`, "")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "PATH="+filepath.Join(root, "bin")+":"+os.Getenv("PATH"))
+	if cmd.Run() == nil {
+		t.Fatal("unexpected watcher exit ignored")
+	}
+	calls, err := os.ReadFile(filepath.Join(root, "called"))
+	if err != nil || !strings.Contains(string(calls), "install --no-save webpack@5.89.0 enhanced-resolve@5.15.0") || !strings.Contains(string(calls), "run dev:weapp") {
+		t.Fatal(string(calls), err)
+	}
+	var v devInstance
+	readDevState(root, "benefit-app", &v, false, domain.User{})
+	if v.Status != "error" {
+		t.Fatal(v.Status)
+	}
+}

@@ -1,4 +1,4 @@
-import json, os, socket, subprocess, sys, threading, time
+import json, os, re, socket, subprocess, sys, threading, time
 from pathlib import Path
 cfg=json.loads(sys.argv[1])
 base=Path('.agentflow') / 'dev-services'
@@ -51,9 +51,25 @@ with log.absolute().open('wb',buffering=0) as output:
                 # Match Node's restart behavior without sharing a live listener.
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 sock.bind(('127.0.0.1',port))
-        if not Path('node_modules/.bin/'+('webpack' if port else 'taro')).exists() or (port and '@lie-xyh/integral-page-sdk' in json.loads(Path('package.json').read_text()).get('dependencies',{}) and not Path('node_modules/@lie-xyh/integral-page-sdk/package.json').exists()):
+        # npm ignores the Yarn resolutions when package-lock is disabled.
+        # Taro 3.6.15's progress plugin and resolver require the locked pair.
+        pins=[]
+        repair=False
+        if not port and name=="benefit-app" and Path("yarn.lock").is_file():
+            deps=json.loads(Path("package.json").read_text()).get("devDependencies",{})
+            lock=Path("yarn.lock").read_text()
+            if deps.get("@tarojs/cli")=="3.6.15" and deps.get("webpack")=="^5.88.2":
+                for package,version in (("webpack","5.89.0"),("enhanced-resolve","5.15.0")):
+                    if re.search(r"^"+re.escape(package)+r"@[^\n]+:\s+version \""+re.escape(version)+r'"',lock,re.M):
+                        pins.append(package+"@"+version)
+                        installed=Path("node_modules")/package/"package.json"
+                        if not installed.is_file() or json.loads(installed.read_text()).get("version")!=version:
+                            repair=True
+        if repair or not Path('node_modules/.bin/'+('webpack' if port else 'taro')).exists() or (port and '@lie-xyh/integral-page-sdk' in json.loads(Path('package.json').read_text()).get('dependencies',{}) and not Path('node_modules/@lie-xyh/integral-page-sdk/package.json').exists()):
             registry=cfg.get("registry")
             args=["npm","install"]
+            if pins:
+                args.extend(["--no-save",*pins])
             project_registry=any(line.strip().partition("=")[0].strip()=="registry" for line in (Path(".npmrc").read_text().splitlines() if Path(".npmrc").is_file() else []))
             if registry and not project_registry:
                 args.append("--registry="+registry)
@@ -65,6 +81,8 @@ with log.absolute().open('wb',buffering=0) as output:
             execute(['node','-e',sys.argv[2]],None)
         else:
             execute(['npm','run','dev:weapp'],None)
+            # build.js can exit zero after its forked watcher crashes.
+            raise RuntimeError('小程序编译监听已退出，请检查上方日志')
     except Exception as e:
         output.write(str(e).encode())
         report('error')
