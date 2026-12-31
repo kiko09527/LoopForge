@@ -372,3 +372,25 @@ func TestDevProfileChatScope(t *testing.T) {
 		t.Fatal("both restrictions must hold when configured")
 	}
 }
+
+func TestDevDiagnostic(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".agentflow", "dev-services")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var v devInstance
+	for _, status := range []string{"error", "ready"} {
+		data, _ := json.Marshal(map[string]string{"status": status, "diagnostic": "index.js (1:14)\npassword=example-secret\n" + strings.Repeat("文", 5000)})
+		if err := os.WriteFile(filepath.Join(dir, "app.json"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		readDevState(root, "app", &v, false, domain.User{})
+		if status == "error" && (!strings.Contains(v.Diagnostic, "index.js (1:14)") || strings.Contains(v.Diagnostic, "example-secret") || len([]rune(v.Diagnostic)) > 4096) {
+			t.Fatal("invalid or unsanitized diagnostic")
+		}
+		if status == "ready" && v.Diagnostic != "" {
+			t.Fatal("stale diagnostic")
+		}
+	}
+}

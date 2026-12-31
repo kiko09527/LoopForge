@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,18 +56,19 @@ type devSource struct {
 	Session     string
 }
 type devInstance struct {
-	claim    string
-	source   devSource
-	Run      string    `json:"run"`
-	Branch   string    `json:"branch"`
-	Dir      string    `json:"dir"`
-	Status   string    `json:"status"`
-	Hash     string    `json:"hash"`
-	Progress string    `json:"progress,omitempty"`
-	Log      string    `json:"log,omitempty"`
-	Error    string    `json:"error,omitempty"`
-	Service  string    `json:"-"`
-	Last     time.Time `json:"-"`
+	claim      string
+	source     devSource
+	Run        string    `json:"run"`
+	Branch     string    `json:"branch"`
+	Dir        string    `json:"dir"`
+	Status     string    `json:"status"`
+	Diagnostic string    `json:"diagnostic,omitempty"`
+	Hash       string    `json:"hash"`
+	Progress   string    `json:"progress,omitempty"`
+	Log        string    `json:"log,omitempty"`
+	Error      string    `json:"error,omitempty"`
+	Service    string    `json:"-"`
+	Last       time.Time `json:"-"`
 }
 type devEnvironmentHandlers struct {
 	*assistantHandlers
@@ -210,15 +212,7 @@ func (h *devEnvironmentHandlers) handle(c *gin.Context) {
 					v.Status = "expired"
 				} else if root, reason := h.engine.LocalRunWorkspace(run); reason == "" {
 					readDevState(root, app.Name, &v, c.Query("log") == app.Name, user)
-					if v.Log != "" {
-						for _, uid := range []int64{v.source.User, v.source.Owner, run.ExecutionContext.ResponsibleUserID} {
-							if uid > 0 && uid != user.ID {
-								if u, ok := h.repo.User(uid); ok {
-									v.Log = redactAgentToolResult(v.Log, u)
-								}
-							}
-						}
-					}
+					h.redactDevOutput(&v, run, user.ID)
 					if v.Error != "" {
 						v.Status = "error"
 					}
@@ -302,6 +296,24 @@ func (h *devEnvironmentHandlers) bound(k devKey, v devInstance, run domain.Run) 
 	return ok && conv.ProjectID == k.Project && conv.IssueID == k.Issue && conv.WorkspaceRunID == v.Run && run.ID == v.Run && run.IsWorkspace() && conversationMayBind(conv, run, k.Project)
 }
 
+var devSecret = regexp.MustCompile(`(?i)(password|passwd|secret|token|api[_-]?key|cookie)["']?\s*[:=]\s*[^\r\n]+`)
+
+func (h *devEnvironmentHandlers) redactDevOutput(v *devInstance, run domain.Run, viewer int64) {
+	if v.Log == "" && v.Diagnostic == "" {
+		return
+	}
+	seen := map[int64]bool{}
+	for _, uid := range []int64{viewer, v.source.User, v.source.Owner, run.ExecutionContext.ResponsibleUserID} {
+		if uid > 0 && !seen[uid] {
+			seen[uid] = true
+			if u, ok := h.repo.User(uid); ok {
+				v.Log = redactAgentToolResult(v.Log, u)
+				v.Diagnostic = redactAgentToolResult(v.Diagnostic, u)
+			}
+		}
+	}
+}
+
 func readDevState(root, name string, v *devInstance, logs bool, user domain.User) {
 	base, err := os.OpenRoot(root)
 	if err != nil {
@@ -325,10 +337,16 @@ func readDevState(root, name string, v *devInstance, logs bool, user domain.User
 	}
 	if f, err := open(path + ".json"); err == nil {
 		defer f.Close()
-		var s struct{ Status, Hash string }
-		if json.NewDecoder(io.LimitReader(f, 2048)).Decode(&s) == nil && slices.Contains([]string{"installing", "building", "ready", "error"}, s.Status) {
+		var s struct{ Status, Hash, Diagnostic string }
+		if json.NewDecoder(io.LimitReader(f, 32768)).Decode(&s) == nil && slices.Contains([]string{"installing", "building", "ready", "error"}, s.Status) {
 			v.Status = s.Status
 			v.Hash = s.Hash
+			v.Diagnostic = ""
+			if s.Status == "error" {
+				detail := redactAgentToolResult(devSecret.ReplaceAllString(s.Diagnostic, "$1=[redacted]"), user)
+				runes := []rune(detail)
+				v.Diagnostic = string(runes[:min(len(runes), 4096)])
+			}
 		}
 	}
 	if logs {

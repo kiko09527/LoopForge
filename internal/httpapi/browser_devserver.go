@@ -253,7 +253,14 @@ func (h *browserHandlers) previewBuild(c *gin.Context, runID string, port int) {
 	}
 	if h.devEnvs != nil {
 		if v, valid := h.devEnvs.buildState(run, port); valid {
-			c.JSON(http.StatusOK, gin.H{"status": v.Status, "hash": v.Hash})
+			state := gin.H{"status": v.Status, "hash": v.Hash}
+			if v.Diagnostic != "" {
+				if user, ok := h.requestUser(c.Request, false); ok {
+					h.devEnvs.redactDevOutput(&v, run, user.ID)
+					state["diagnostic"] = v.Diagnostic
+				}
+			}
+			c.JSON(http.StatusOK, state)
 			return
 		}
 	}

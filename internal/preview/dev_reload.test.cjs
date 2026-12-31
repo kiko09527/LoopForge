@@ -6,7 +6,16 @@ const source = fs.readFileSync(require.resolve("./dev_reload.js"), "utf8");
 
 function tab(root, framed = false) {
   let next, visibility, reply, reloads = 0;
-  const document = {hidden: false, addEventListener(_, cb) { visibility = cb; }};
+  let host;
+  function element() {
+    return {style:{}, children:[], setAttribute() {},
+      appendChild(child) { this.children.push(child); },
+      attachShadow() { return this.shadow = element(); },
+      remove() { host = null; this.isConnected = false; }};
+  }
+  const document = {createElement: element, documentElement: {
+    appendChild(node) { host = node; host.isConnected = true; }
+  }, hidden: false, addEventListener(_, cb) { visibility = cb; }};
   const window = {fetch: async (url, options) => {
     assert.equal(url, root + "/__lf_build");
     assert.equal(options.cache, "no-store");
@@ -22,6 +31,7 @@ function tab(root, framed = false) {
   return {
     async tick(state) { reply = state; const cb = next; next = null; if (cb) await cb(); return reloads; },
     hide(hidden) { document.hidden = hidden; visibility(); },
+    card: () => host?.shadow.children[0],
     active: () => !!next,
   };
 }
@@ -50,4 +60,19 @@ test("background tabs catch up, iframes and expired workspaces do not poll", asy
     await b.tick({statusCode});
     assert.equal(b.active(),false);
   }
+});
+test("build errors are selectable text, stay collapsed and clear on recovery", async () => {
+  const a = tab("/devpreview/run-a/8085");
+  await a.tick({status:"building"});
+  assert.match(a.card().textContent,/正在编译/);
+  const error = {status:"error",diagnostic:"index.js (1:14) <script>"};
+  await a.tick(error);
+  assert.equal(a.card().children[1].textContent,error.diagnostic);
+  a.card().children[0].onclick();
+  await a.tick(error);
+  assert.equal(a.card().children.length,1);
+  a.card().children[0].onclick();
+  assert.equal(a.card().children[1].textContent,error.diagnostic);
+  assert.equal(await a.tick({status:"ready",hash:"a"}),0);
+  assert.equal(a.card(),undefined);
 });

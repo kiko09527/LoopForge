@@ -10,8 +10,8 @@ const DevServer = local("webpack-dev-server");
 const config = local("./webpack.config.development.js");
 const port = Number(process.env.LF_PORT);
 const file = process.env.LF_STATE;
-function report(status, hash = "") {
-  fs.writeFileSync(file + ".tmp", JSON.stringify({ status, hash }));
+function report(status, hash = "", diagnostic) {
+  fs.writeFileSync(file + ".tmp", JSON.stringify({ status, hash, diagnostic }));
   fs.renameSync(file + ".tmp", file);
 }
 config.mode = "development";
@@ -51,8 +51,9 @@ const compiler = webpack(config);
 compiler.hooks.invalid.tap("LoopForge", () => report("building"));
 compiler.hooks.done.tap("LoopForge", (stats) => {
   if (stats.hasErrors()) {
-    console.error(stats.toString({ all: false, errors: true, colors: false }));
-    report("error");
+    const details = stats.toString({ all: false, errors: true, colors: false });
+    console.error(details);
+    report("error", "", details.slice(0, 4096));
   } else {
     console.log("Compiled", stats.hash);
     report("ready", stats.hash);

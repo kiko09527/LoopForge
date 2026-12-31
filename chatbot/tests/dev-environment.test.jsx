@@ -117,3 +117,21 @@ test("routes each preview to its configured gateway and preserves the selected r
       .toMatch(/^\/devpreview\/run-a\/8090\//);
   }
 });
+
+test("offers a repair draft without batch controls or automatic writes", async () => {
+  const onRepair = vi.fn();
+  write.mockClear();
+  const commandRef = {current: null};
+  const diagnostic = "index.js (1:14) Unexpected token";
+  api.mockResolvedValue({issue:"req", apps:[app], state:{[app.name]:{branch:"r1",status:"error",diagnostic}}});
+  render(<DevEnvironment chat={chat} commandRef={commandRef} onRepair={onRepair} />);
+  fireEvent.click(screen.getByLabelText("开发环境"));
+  await screen.findByText(diagnostic);
+  expect(screen.queryByText("全部停止")).toBeNull();
+  expect(screen.queryByText("启动未运行工程")).toBeNull();
+  await commandRef.current({detail:{operation:"重启",target:"全部"}});
+  await screen.findByText(/请逐个选择工程/);
+  fireEvent.click(screen.getByText("填入 AI 修复请求"));
+  expect(onRepair).toHaveBeenCalledWith(expect.stringContaining(diagnostic));
+  expect(write).not.toHaveBeenCalled();
+});
