@@ -20,7 +20,7 @@ func TestDevMiniArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	const id = "wx1234567890abcdef"
-	if err := os.WriteFile(filepath.Join(root, "app/project.config.json"), []byte(`{"appid":"`+id+`","miniprogramRoot":"dist/weapp/","scripts":{"beforePreview":"bad"}}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "app/project.config.json"), []byte(`{"appid":"`+id+`","miniprogramRoot":"dist/weapp/","libVersion":"3.8.12","scripts":{"beforePreview":"bad"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, file := range []string{"app.js", "app.json", "app.js.map", "private.key", ".env", "ext.json", "project.private.config.json"} {
@@ -43,6 +43,8 @@ func TestDevMiniArchive(t *testing.T) {
 		}
 		if body, err := io.ReadAll(tr); err != nil || bytes.Contains(body, []byte("beforePreview")) {
 			t.Fatal("unexpected scripts")
+		} else if name == "project.config.json" && (!bytes.Contains(body, []byte(`"libVersion":"3.8.12"`)) || !bytes.Contains(body, []byte(`"minifyWXSS":true`))) {
+			t.Fatal("missing preview settings")
 		}
 	}
 	if _, err := tr.Next(); err != io.EOF {

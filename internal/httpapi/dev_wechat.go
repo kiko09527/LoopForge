@@ -44,6 +44,7 @@ type qrJob struct {
 	last     time.Time
 }
 
+var miniVersion = regexp.MustCompile(`^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$`)
 var miniID = regexp.MustCompile(`^wx[a-f0-9]{16}$`)
 
 var miniImage = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
@@ -76,7 +77,7 @@ func miniArchive(root, dir, appid string, out io.Writer) error {
 		return err
 	}
 	defer config.Close()
-	var cfg struct{ Appid, MiniprogramRoot string }
+	var cfg struct{ Appid, MiniprogramRoot, LibVersion string }
 	if json.NewDecoder(io.LimitReader(config, 65536)).Decode(&cfg) != nil || !miniID.MatchString(appid) || cfg.Appid != appid || cfg.MiniprogramRoot != "dist/weapp/" {
 		return errors.New("unexpected mini project")
 	}
@@ -86,7 +87,11 @@ func miniArchive(root, dir, appid string, out io.Writer) error {
 	}
 	defer dist.Close()
 	tw := tar.NewWriter(out)
-	settings := fmt.Sprintf(`{"appid":"%s","compileType":"miniprogram","miniprogramRoot":"dist/weapp/","setting":{"minified":true,"es6":true,"uploadWithSourceMap":false}}`, appid)
+	version := ""
+	if miniVersion.MatchString(cfg.LibVersion) {
+		version = fmt.Sprintf(`"libVersion":"%s",`, cfg.LibVersion)
+	}
+	settings := fmt.Sprintf(`{"appid":"%s",%s"compileType":"miniprogram","miniprogramRoot":"dist/weapp/","setting":{"minified":true,"minifyWXSS":true,"minifyWXML":true,"postcss":true,"es6":true,"uploadWithSourceMap":false}}`, appid, version)
 	if err = tw.WriteHeader(&tar.Header{Name: "project.config.json", Size: int64(len(settings)), Mode: 0600}); err != nil {
 		return err
 	}
@@ -309,7 +314,9 @@ func (h *devEnvironmentHandlers) miniProcess(ctx context.Context, k qrKey, job *
 			return err
 		}
 		switch msg.Event {
-		case "unavailable", "login_timeout", "preview_error":
+		case "preview_error", "preview_size", "preview_permission", "preview_network", "preview_timeout", "preview_compile", "preview_project":
+			publish(msg.Event, "")
+		case "unavailable", "login_timeout":
 			return miniFailure(msg.Event)
 		case "login", "preview":
 			data, e := base64.StdEncoding.DecodeString(msg.Image)

@@ -141,6 +141,37 @@ def login(root):
     return None
 
 
+def classify_error(output):
+    # Never forward raw CLI output, as it can include per-user identifiers.
+    message = output.decode("utf-8", errors="replace").lower()
+    for kind, needles in (
+        ("size", ("80051", "exceed max", "exceed the max", "too large", "包大小超过", "包体积超过", "超过限制")),
+        ("permission", ("no permission", "not authorized", "无权限", "没有权限", "非项目成员", "不是该小程序的开发者")),
+        ("network", ("econnreset", "etimedout", "eai_again", "enotfound", "网络错误", "网络请求失败")),
+        ("project", ("invalid appid", "invalid project", "project.config.json 格式", "项目路径不存在", "不合法的appid")),
+        ("compile", ("compile failed", "compilation failed", "syntaxerror", "编译失败", "编译错误")),
+    ):
+        if any(part in message for part in needles):
+            return "preview_" + kind
+    return "preview_error"
+
+
+def preview(project, qr):
+    try:
+        result = subprocess.run(
+            ["wechat-devtools-cli", "preview", "--project", str(project), "--qr-format", "image",
+             "--qr-output", str(qr), "--lang", "zh"], stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240)
+    except subprocess.TimeoutExpired:
+        emit("preview_timeout")
+        return
+    if result.returncode or not qr.is_file() or not qr.stat().st_size:
+        emit(classify_error(result.stdout))
+        return
+    emit("preview", qr)
+    qr.unlink(missing_ok=True)
+
+
 def main():
     root = pathlib.Path("/tmp/preview")
     root.mkdir(mode=0o700)
@@ -157,16 +188,8 @@ def main():
         receive(project)
         i += 1
         qr = root / ("preview-%d.jpg" % i)
-        try:
-            result = cli("preview", "--project", str(project), "--qr-format", "image",
-                         "--qr-output", str(qr)).wait(timeout=180)
-            if result or not qr.is_file():
-                emit("preview_error")
-                return
-            emit("preview", qr)
-        except subprocess.TimeoutExpired:
-            emit("preview_error")
-            return
+        preview(project, qr)
+        # The host waits for a new build hash before sending another archive.
         # Keep only the active project in the temporary filesystem.
         if i > 1:
             import shutil

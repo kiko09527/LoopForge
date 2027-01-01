@@ -69,7 +69,6 @@ function WechatPreview({ path, issue, live, enabled }) {
           error: "远程工具意外退出或编译包不可用，请检查工程状态。",
           unavailable: "远程微信工具的命令行服务未就绪，暂时无法扫码。",
           login_timeout: "远程工具未能及时确认登录。请重新打开扫码预览。",
-          preview_error: "已登录，但微信工具未能生成预览包。请检查包大小和项目配置。",
         };
         if (errors[next.status]) throw new Error(errors[next.status]);
         setQR(next);
@@ -92,7 +91,14 @@ function WechatPreview({ path, issue, live, enabled }) {
   const titles = {
     starting: "正在启动远程微信工具…",
     login: "第一步 · 微信扫码登录远程开发者工具",
-    packing: "正在生成小程序预览码…",
+    packing: "已登录，正在生成小程序预览码…",
+    preview_size: "微信提示代码包超限，请精简主包或分包。",
+    preview_permission: "微信提示当前账号没有此小程序的预览权限。",
+    preview_network: "远程工具连接微信服务失败。",
+    preview_compile: "微信工具编译失败，请检查小程序代码。",
+    preview_project: "微信工具报告项目配置或 AppID 错误。",
+    preview_timeout: "微信工具生成预览码超过 4 分钟。",
+    preview_error: "微信工具未生成预览码，未识别到具体原因。",
     building: "代码已变化，等待重新编译…",
     preview: "第二步 · 微信扫码打开小程序",
   };
@@ -101,6 +107,7 @@ function WechatPreview({ path, issue, live, enabled }) {
       {active ? (
         <>
           <strong role="status">{titles[qr?.status || "starting"]}</strong>
+          {qr?.status?.startsWith("preview_") && <small>登录仍保留。修改代码并重新编译后会自动重试，或结束本次预览。</small>}
           {qr?.image && <img ref={image} src={qr.image} alt={qr.status === "login" ? "微信开发者工具登录码" : "小程序预览码"} />}
           <small>二维码仅你可见。保持面板打开，重新编译后自动更新预览码。15 分钟后结束。</small>
           <button onClick={() => activate(false)}>结束扫码预览</button>

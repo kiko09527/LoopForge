@@ -41,3 +41,27 @@ class LoginTests(unittest.TestCase):
 
     def test_confirmed_login(self):
         self.exercise(True, True, True)
+
+
+class PreviewTests(unittest.TestCase):
+    def test_only_safe_categories_leave_container(self):
+        for message, kind in [("80051", "size"), ("无权限", "permission"), ("编译失败", "compile"),
+                              ("invalid appid", "project"), ("ECONNRESET", "network"), ("unknown", "error")]:
+            self.assertEqual(worker.classify_error((message + " private").encode()), "preview_" + kind)
+
+    def test_result_and_timeout(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(worker, "emit") as emit, \
+                patch.object(worker.subprocess, "run") as run:
+            root = pathlib.Path(directory)
+            qr = root / "test.jpg"
+            run.return_value = Mock(returncode=1, stdout=b"too large")
+            worker.preview(root, qr)
+            emit.assert_called_with("preview_size")
+            run.return_value.returncode = 0
+            qr.write_bytes(b"test")
+            worker.preview(root, qr)
+            emit.assert_called_with("preview", qr)
+            self.assertFalse(qr.exists())
+            run.side_effect = worker.subprocess.TimeoutExpired("preview", 240)
+            worker.preview(root, qr)
+            emit.assert_called_with("preview_timeout")

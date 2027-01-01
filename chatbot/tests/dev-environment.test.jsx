@@ -161,3 +161,16 @@ test("distinguishes a missing IDE service from a WeChat permission error", async
   expect(await screen.findByText(/命令行服务未就绪/)).toBeTruthy();
   expect(screen.queryByAltText("微信开发者工具登录码")).toBeNull();
 });
+
+test("keeps the viewer session open after a package size error", async () => {
+  const mini = {...app, name:"benefit-app", title:"小程序", port:0};
+  api.mockImplementation(async (_, options) => options?.body
+    ? {status:"preview_size"}
+    : {issue:"req", wechat:true, apps:[mini], state:{[mini.name]:{run:"test",branch:"master",status:"ready"}}});
+  render(<DevEnvironment chat={chat} />);
+  fireEvent.click(screen.getByLabelText("开发环境"));
+  fireEvent.click(await screen.findByText("微信扫码预览"));
+  expect(await screen.findByText(/代码包超限/)).toBeTruthy();
+  expect(screen.getByText("结束扫码预览")).toBeTruthy();
+  expect(screen.queryByAltText("微信开发者工具登录码")).toBeNull();
+});
