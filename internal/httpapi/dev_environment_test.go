@@ -493,3 +493,31 @@ echo "Webpack Compiled successfully"
 	}
 	t.Fatal("package was not ready")
 }
+
+func TestDevMiniRendererLock(t *testing.T) {
+	cmd := exec.Command("python3", "-c", `
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+with TemporaryDirectory() as directory:
+    import os
+    os.chdir(directory)
+    Path("app").mkdir()
+    sys.argv = ["runner", '{"name":"benefit-app","port":0,"dir":"app"}']
+    exec(sys.stdin.read().split("with log.absolute().open")[0])
+    manifest = {"dependencies":{"preact":"^10.11.3"}, "devDependencies":{"@tarojs/plugin-framework-react":"^3.6.16"}}
+    lock = '''preact@^10.0.0:
+  version "10.29.8"
+preact@^10.11.3, preact@~10.11.1:
+  version "10.11.3"
+"@tarojs/plugin-framework-react@^3.6.16":
+  version "3.6.19"
+'''
+    assert locked_renderer_versions(manifest, lock)=={"preact":"10.11.3","@tarojs/plugin-framework-react":"3.6.19"}
+    assert not locked_renderer_versions(manifest, "")
+`)
+	cmd.Stdin = strings.NewReader(devStart)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatal(string(out), err)
+	}
+}
