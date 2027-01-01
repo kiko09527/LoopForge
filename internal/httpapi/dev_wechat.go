@@ -254,13 +254,21 @@ func (h *devEnvironmentHandlers) runMini(ctx context.Context, k qrKey, job *qrJo
 		}
 	}()
 	if err := h.miniProcess(ctx, k, job, publish); err != nil && ctx.Err() == nil {
-		publish("error", "")
+		status := "error"
+		if e, ok := err.(miniFailure); ok {
+			status = string(e)
+		}
+		publish(status, "")
 		select {
 		case <-ctx.Done():
 		case <-time.After(30 * time.Second):
 		}
 	}
 }
+
+type miniFailure string
+
+func (e miniFailure) Error() string { return string(e) }
 
 func (h *devEnvironmentHandlers) miniProcess(ctx context.Context, k qrKey, job *qrJob, publish func(string, string)) error {
 	_, initial := h.miniState(k, job.instance)
@@ -272,7 +280,7 @@ func (h *devEnvironmentHandlers) miniProcess(ctx context.Context, k qrKey, job *
 		return err
 	}
 	name := "lf-qr-" + hex.EncodeToString(nonce[:])
-	cmd := exec.CommandContext(ctx, "docker", "run", "--pull=never", "--log-driver=none", "--rm", "--init", "-i", "--name", name, "--user=1000:1000", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=3g", "--cpus=2", "--pids-limit=384", "--read-only", "--tmpfs=/tmp:rw,nosuid,nodev,size=1400m", "--shm-size=256m", "-e", "HOME=/tmp", "--entrypoint=timeout", os.Getenv("LOOPFORGE_WECHAT_IMAGE"), "910", "xvfb-run", "-a", "python3", "-c", wechatWorker)
+	cmd := exec.CommandContext(ctx, "docker", "run", "--pull=never", "--log-driver=none", "--rm", "--init", "-i", "--name", name, "--user=1000:1000", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=3g", "--cpus=2", "--pids-limit=384", "--read-only", "--tmpfs=/tmp:rw,nosuid,nodev,size=1400m", "--shm-size=256m", "-e", "HOME=/tmp", "--entrypoint=timeout", os.Getenv("LOOPFORGE_WECHAT_IMAGE"), "910", "xvfb-run", "-a", "-s", "-screen 0 1280x1024x24 -nolisten tcp", "python3", "-c", wechatWorker)
 	input, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -301,6 +309,8 @@ func (h *devEnvironmentHandlers) miniProcess(ctx context.Context, k qrKey, job *
 			return err
 		}
 		switch msg.Event {
+		case "unavailable", "login_timeout", "preview_error":
+			return miniFailure(msg.Event)
 		case "login", "preview":
 			data, e := base64.StdEncoding.DecodeString(msg.Image)
 			kind := http.DetectContentType(data)

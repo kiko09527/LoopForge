@@ -48,6 +48,10 @@ function WechatPreview({ path, issue, live, enabled }) {
   const [error, setError] = useState("");
   const [active, activate] = useState(false);
   const branch = live.branch;
+  const image = useRef(null);
+  useEffect(() => {
+    if (active && qr?.image) image.current?.scrollIntoView?.({ block: "center" });
+  }, [active, qr?.image]);
   useEffect(() => {
     if (!active) return;
     let closed = false, timer;
@@ -60,9 +64,14 @@ function WechatPreview({ path, issue, live, enabled }) {
       try {
         const next = await send(operation);
         if (closed) return;
-        if (next.status === "closed" || next.status === "error") {
-          throw new Error(next.status === "closed" ? "扫码已结束，请重新连接。" : "远程工具未能完成登录或预览，请确认微信开发权限后重试。");
-        }
+        const errors = {
+          closed: "扫码会话已结束，请重新连接。",
+          error: "远程工具意外退出或编译包不可用，请检查工程状态。",
+          unavailable: "远程微信工具的命令行服务未就绪，暂时无法扫码。",
+          login_timeout: "远程工具未能及时确认登录。请重新打开扫码预览。",
+          preview_error: "已登录，但微信工具未能生成预览包。请检查包大小和项目配置。",
+        };
+        if (errors[next.status]) throw new Error(errors[next.status]);
         setQR(next);
         timer = setTimeout(() => update("qr-status"), next.status === "preview" ? 5000 : 2000);
       } catch (e) {
@@ -92,7 +101,7 @@ function WechatPreview({ path, issue, live, enabled }) {
       {active ? (
         <>
           <strong role="status">{titles[qr?.status || "starting"]}</strong>
-          {qr?.image && <img src={qr.image} alt={qr.status === "login" ? "微信开发者工具登录码" : "小程序预览码"} />}
+          {qr?.image && <img ref={image} src={qr.image} alt={qr.status === "login" ? "微信开发者工具登录码" : "小程序预览码"} />}
           <small>二维码仅你可见。保持面板打开，重新编译后自动更新预览码。15 分钟后结束。</small>
           <button onClick={() => activate(false)}>结束扫码预览</button>
         </>

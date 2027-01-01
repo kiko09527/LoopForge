@@ -149,3 +149,15 @@ test("remote WeChat login starts only on demand and closes with panel", async ()
   expect(api.mock.calls.some(([,opts]) => opts?.body?.includes("qr-close"))).toBe(true);
   expect(screen.queryByAltText("微信开发者工具登录码")).toBeNull();
 });
+
+test("distinguishes a missing IDE service from a WeChat permission error", async () => {
+  const mini = {...app, name:"benefit-app", title:"小程序", port:0};
+  api.mockImplementation(async (_, options) => options?.body
+    ? {status:"unavailable"}
+    : {issue:"req", wechat:true, apps:[mini], state:{[mini.name]:{run:"test",branch:"master",status:"ready"}}});
+  render(<DevEnvironment chat={chat} />);
+  fireEvent.click(screen.getByLabelText("开发环境"));
+  fireEvent.click(await screen.findByText("微信扫码预览"));
+  expect(await screen.findByText(/命令行服务未就绪/)).toBeTruthy();
+  expect(screen.queryByAltText("微信开发者工具登录码")).toBeNull();
+});

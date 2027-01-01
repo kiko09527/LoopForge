@@ -1,7 +1,6 @@
 """One disposable IDE per viewer. No repository checkout or host mounts."""
 import base64, io, json, os, pathlib, subprocess, sys, tarfile, time
-from PIL import Image
-from pyzbar.pyzbar import decode, ZBarSymbol
+
 
 def emit(event, image=None):
     data = {"event": event}
@@ -30,49 +29,127 @@ def receive(dest):
             with target.open("xb") as out:
                 out.write(tf.extractfile(item).read())
 
+def start_service():
+    # The pinned Electron build ignores --enable-service-port on first run.
+    # Use its Settings > Security switch in a private, fixed-size X display.
+    import ctypes as c
+    from PIL import Image
+    from pyzbar.pyzbar import decode, ZBarSymbol
+
+    launcher = pathlib.Path("/usr/local/bin/wechat-devtools-cli").resolve().with_name("wechat-devtools")
+    profile = pathlib.Path.home() / ".config/wechat-devtools/app/Default"
+    profile.mkdir(parents=True, exist_ok=True)
+    ide = subprocess.Popen([str(launcher), "--disable-gpu", "--ide-http-port", "32918"],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    x = c.CDLL("libX11.so.6")
+    test = c.CDLL("libXtst.so.6")
+    x.XOpenDisplay.restype = c.c_void_p
+    display = c.c_void_p(x.XOpenDisplay(None))
+    if not display:
+        return False
+
+    def frame():
+        shot = subprocess.run(["import", "-window", "root", "png:-"], capture_output=True,
+                              timeout=6, check=True, stdin=subprocess.DEVNULL)
+        return Image.open(io.BytesIO(shot.stdout)).convert("RGB")
+
+    def click(px, py):
+        test.XTestFakeMotionEvent(display, 0, px, py, 0)
+        test.XTestFakeButtonEvent(display, 1, 1, 0)
+        test.XTestFakeButtonEvent(display, 1, 0, 80)
+        x.XSync(display, 0)
+        time.sleep(1)
+
+    for _ in range(35):
+        time.sleep(1)
+        if ide.poll() is not None:
+            return False
+        screen = frame()
+        if screen.size != (1280, 1024):
+            return False
+        if len(decode(screen.crop((310, 260, 480, 500)), symbols=[ZBarSymbol.QRCODE])) == 1:
+            break
+    else:
+        return False
+    click(513, 182)
+    if min(frame().getpixel((610, 200))) < 220:
+        return False
+    click(556, 208)
+    time.sleep(2)
+    click(364, 203)
+    screen = frame()
+    # Verify selected security tab and the white knob at the left (off).
+    r, g, b = screen.getpixel((350, 198))
+    if g < r + 70 or min(screen.getpixel((401, 281))) < 220:
+        return False
+    click(406, 281)
+    x.XCloseDisplay(display)
+    for _ in range(10):
+        if (profile / ".ide").is_file():
+            return login_state() is False
+        time.sleep(1)
+    return False
+
+
+def login_state():
+    result = subprocess.run(["wechat-devtools-cli", "islogin"], timeout=12,
+                            stdin=subprocess.DEVNULL, capture_output=True)
+    if not result.returncode:
+        for line in result.stdout.splitlines():
+            try:
+                data = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(data, dict) and isinstance(data.get("login"), bool):
+                return data["login"]
+    return None
+
+
+def login(root):
+    try:
+        if not start_service():
+            return False
+    except (OSError, subprocess.SubprocessError, ImportError):
+        return False
+    code = root / "login.jpg"
+    proc = cli("login", "--qr-format", "image", "--qr-output", str(code))
+    try:
+        for _ in range(60):
+            time.sleep(.5)
+            if code.is_file() and code.read_bytes().endswith((b"\xff\xd9", b"IEND\xaeB\x60\x82")):
+                emit("login", code)
+                break
+            if proc.poll() is not None:
+                return False
+        else:
+            return False
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            if login_state() is True:
+                return True
+            if proc.poll() is not None:
+                break
+    except subprocess.TimeoutExpired:
+        pass
+    finally:
+        code.unlink(missing_ok=True)
+    emit("login_timeout")
+    return None
+
+
 def main():
     root = pathlib.Path("/tmp/preview")
     root.mkdir(mode=0o700)
     os.chdir(root)
-    # Enable CLI only inside the disposable profile. No port is published.
-    profile = pathlib.Path.home() / ".config/wechat-devtools/app/Default"
-    profile.mkdir(parents=True, exist_ok=True)
-    (profile / ".ide-status").write_text("On")
-    # The Linux port needs the interactive first-login window before the
-    # CLI service comes up. Only send the QR crop from this fresh display.
-    launcher = pathlib.Path("/usr/local/bin/wechat-devtools-cli").resolve().with_name("wechat-devtools")
-    ide = subprocess.Popen([str(launcher), "--disable-gpu", "--enable-service-port",
-                            "--ide-http-port", "32918"], stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    shown = False
-    for _ in range(95):
-        time.sleep(2)
-        if ide.poll() is not None:
-            raise RuntimeError("IDE closed")
-        if shown and (profile / ".ide").is_file():
-            check = subprocess.run(["wechat-devtools-cli", "islogin"], timeout=25,
-                                   stdin=subprocess.DEVNULL, capture_output=True)
-            if b'"login":true' in b''.join(check.stdout.split()):
-                break
-        if shown:
-            continue
-        frame = subprocess.run(["import", "-window", "root", "png:-"],
-                               capture_output=True, timeout=6, stdin=subprocess.DEVNULL)
-        if frame.returncode:
-            continue
-        with Image.open(io.BytesIO(frame.stdout)) as image:
-            codes = decode(image, symbols=[ZBarSymbol.QRCODE])
-            if len(codes) != 1:
-                continue
-            x, y, w, h = codes[0].rect
-            if not (80 <= w <= 380 and 80 <= h <= 380):
-                continue
-            buf = io.BytesIO()
-            image.crop((x-10, y-10, x+w+10, y+h+10)).save(buf, format="PNG")
-            print(json.dumps({"event":"login", "image":base64.b64encode(buf.getvalue()).decode("ascii")}), flush=True)
-            shown = True
-    else:
-        raise RuntimeError("login timeout")
+    confirmed = login(root)
+    if not confirmed:
+        if confirmed is False:
+            emit("unavailable")
+        return
     i = 0
     while True:
         emit("request")
@@ -80,11 +157,16 @@ def main():
         receive(project)
         i += 1
         qr = root / ("preview-%d.jpg" % i)
-        result = cli("preview", "--project", str(project), "--qr-format", "image",
-                     "--qr-output", str(qr)).wait(timeout=180)
-        if result:
-            raise RuntimeError("preview failed")
-        emit("preview", qr)
+        try:
+            result = cli("preview", "--project", str(project), "--qr-format", "image",
+                         "--qr-output", str(qr)).wait(timeout=180)
+            if result or not qr.is_file():
+                emit("preview_error")
+                return
+            emit("preview", qr)
+        except subprocess.TimeoutExpired:
+            emit("preview_error")
+            return
         # Keep only the active project in the temporary filesystem.
         if i > 1:
             import shutil

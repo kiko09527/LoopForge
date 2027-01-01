@@ -7,7 +7,7 @@
 ## 服务配置
 
 - 使用 rootless Docker 和独立的 Linux 镜像。容器以 UID 1000 运行，根文件系统只读，HOME 在临时内存盘。无需宿主机挂载、图形桌面或映射端口。
-- 镜像应提供 Python 3.11、Pillow、pyzbar、ImageMagick、timeout、xvfb-run、xauth 和 PATH 中的 wechat-devtools-cli。移植版本和配置目录需与 dev_wechat.py 一致。升级前在隔离环境验证登录及预览。
+- 镜像应提供 Python 3.11、Pillow、pyzbar、ImageMagick、timeout、xvfb-run、xauth、libXtst、libX11 和 PATH 中的 wechat-devtools-cli。适配 Electron 2.02.2612020-1 移植版，在独立的 1280×1024 Xvfb 桌面中通过设置页打开服务端口，要求默认主题、布局和缩放。仅使用容器回环接口，不映射端口。先用 islogin 确认服务返回未登录，再用 CLI login 生成登录码。仅在 islogin 返回已登录后传入编译包。升级前在隔离环境验证登录及预览。
 - 将 LOOPFORGE_WECHAT_IMAGE 设为本地镜像完整 sha256 ID，LOOPFORGE_WECHAT_APPID 设为测试小程序 AppID，LOOPFORGE_WECHAT_ORIGIN 设为平台 HTTPS 源，不带末尾斜线。
 - 设置 LOOPFORGE_WECHAT_CHAT 限定试点会话，或设置 LOOPFORGE_WECHAT_PROJECT 指定试点项目。同时设置时需全部匹配。移除这些设置并重启即可停用。
 - 限制容器网络访问，仅允许所需的微信服务，禁止访问内部资源。不要把 Docker 套接字、仓库、用户目录、长期凭据挂载到预览容器。
