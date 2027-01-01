@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api, write, sessionPath } from "./api";
 import { devServerURL } from "./agent-browser-links";
+import { SelectMenu } from "./ui";
 import HarnessIcon from "./HarnessIcon";
 import "./dev-environment.css";
 
@@ -124,6 +125,60 @@ function WechatPreview({ path, issue, live, enabled }) {
   );
 }
 
+function BranchPicker({ app, value, opts, disabled, onLoad, onSelect }) {
+  const anchor = useRef(null);
+  const [open, setOpen] = useState(false);
+  const items = opts?.items || [];
+  const label = app.title + "预览分支";
+  function expand() {
+    if (!opts?.items && !opts?.loading) onLoad();
+    setOpen(true);
+  }
+  return (
+    <div className="lf-branch">
+      预览分支{" "}
+      <small>
+        {value !== app.branch ? "手动选择" : value === "master" ? "默认主分支" : "当前需求"}
+        {opts?.loading ? " · 读取中…" : opts?.items && ` · ${items.length} 个远程分支`}
+      </small>
+      <button
+        type="button"
+        ref={anchor}
+        disabled={disabled}
+        aria-label={label}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => open ? setOpen(false) : expand()}
+        onKeyDown={(e) => {
+          if (["ArrowDown", "ArrowUp", "F4"].includes(e.key)) {
+            e.preventDefault();
+            expand();
+          }
+        }}
+      >
+        <span data-i18n-skip="">{value}</span>
+        <HarnessIcon name="chevron-down" size={14} interactive={false} />
+      </button>
+      {open && (
+        <SelectMenu
+          label={label}
+          anchorRef={anchor}
+          value={value}
+          searchable
+          options={items.map((id) => ({ id, label: id }))}
+          emptyText={opts?.loading ? "读取远程分支…" : opts?.error || (items.length ? "没有匹配的分支" : "没有可用的远程分支")}
+          onSelect={onSelect}
+          onClose={() => setOpen(false)}
+        />
+      )}
+      {opts?.error && <p role="alert">{opts.error}</p>}
+      {opts?.items && !items.includes(value) && (
+        <p role="alert">{items.length ? "所选分支不在远程列表中，请重新选择。" : "没有可用的远程分支。"}</p>
+      )}
+    </div>
+  );
+}
+
 export default function DevEnvironment({ chat, commandRef, onRepair }) {
   const path = sessionPath(chat.session.id) + "/dev-environment";
   const [open, show] = useState(false),
@@ -175,7 +230,7 @@ export default function DevEnvironment({ chat, commandRef, onRepair }) {
   useEffect(() => {
     if (!open) return;
     const esc = (e) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.target.closest?.(".select-menu")) {
         show(false);
         trigger.current?.focus();
       }
@@ -194,16 +249,23 @@ export default function DevEnvironment({ chat, commandRef, onRepair }) {
     }
     last.current = live.hash;
   }, [open, preview, live?.status, live?.hash]);
+  const branchScope = useRef(0);
+  useEffect(() => {
+    branchScope.current++;
+    choose({});
+    list({});
+  }, [path, data?.issue, open]);
   async function load(a) {
+    const scope = branchScope.current;
     list((b) => ({ ...b, [a.name]: { loading: true } }));
     try {
       const items = await api(path + "?name=" + encodeURIComponent(a.name));
-      list((b) => ({ ...b, [a.name]: { items } }));
+      if (scope === branchScope.current) list((b) => ({ ...b, [a.name]: { items } }));
     } catch (e) {
-      list((b) => ({ ...b, [a.name]: { error: e.message } }));
+      if (scope === branchScope.current) list((b) => ({ ...b, [a.name]: { error: e.message } }));
     }
   }
-  const selected = (a) => chosen[a.name] ?? state[a.name]?.branch ?? a.branch;
+  const selected = (a) => chosen[a.name] ?? (a.branch || "master");
   async function act(targets, operation) {
     wait(true);
     notify("");
@@ -281,7 +343,7 @@ export default function DevEnvironment({ chat, commandRef, onRepair }) {
                 : operation === "重启"
                   ? "restart"
                   : "start",
-            branch: chosen[a.name] || v?.branch || a.branch,
+            branch: next.issue === data?.issue ? selected(a) : (a.branch || "master"),
           });
         }
         await refresh();
@@ -296,7 +358,7 @@ export default function DevEnvironment({ chat, commandRef, onRepair }) {
     return () => {
       commandRef.current = null;
     };
-  }, [path, chosen]);
+  }, [path, chosen, data?.issue]);
   return (
     <>
       <button
@@ -394,45 +456,14 @@ export default function DevEnvironment({ chat, commandRef, onRepair }) {
                         </small>
                         {a.repository && (
                           <>
-                            <label>
-                              预览分支{" "}
-                              <small>
-                                {sel === a.branch
-                                  ? sel === "master"
-                                    ? "默认主分支"
-                                    : "当前需求"
-                                  : "手动选择"}
-                              </small>
-                              <input
-                                type="search"
-                                value={sel}
-                                aria-label={a.title + "预览分支"}
-                                list={"lf-branches-" + k}
-                                disabled={pending}
-                                onFocus={(e) => {
-                                  e.target.select();
-                                  if (!opts?.items && !opts?.loading) load(a);
-                                }}
-                                onChange={(e) =>
-                                  choose({ ...chosen, [k]: e.target.value })
-                                }
-                              />
-                            </label>
-                            <datalist id={"lf-branches-" + k}>
-                              {(opts?.items || [a.branch, "master"]).map(
-                                (b, i) => (
-                                  <option key={i} value={b}>
-                                    {b === a.branch
-                                      ? "需求默认"
-                                      : b === "master"
-                                        ? "主分支"
-                                        : ""}
-                                  </option>
-                                ),
-                              )}
-                            </datalist>
-                            {opts?.loading && <small>读取远程分支…</small>}
-                            {opts?.error && <p role="alert">{opts.error}</p>}
+                            <BranchPicker
+                              app={a}
+                              value={sel}
+                              opts={opts}
+                              disabled={pending}
+                              onLoad={() => load(a)}
+                              onSelect={(value) => choose((prev) => ({ ...prev, [k]: value }))}
+                            />
                             {v?.dir && (
                               <small>
                                 正在使用 {v.branch} · 目录 {v.dir}
@@ -466,6 +497,7 @@ export default function DevEnvironment({ chat, commandRef, onRepair }) {
                                 disabled={
                                   busy ||
                                   pending ||
+                                  opts?.loading ||
                                   !sel ||
                                   (!!opts?.items && !opts.items.includes(sel))
                                 }

@@ -29,9 +29,17 @@ test("uses requirement scope and lets users override the preview branch", async 
   fireEvent.click(screen.getByLabelText("开发环境"));
   const input = await screen.findByLabelText("商家中心预览分支");
   expect(screen.getByText(/全站占用 2\/4/)).toBeTruthy();
-  expect(input.value).toBe("master");
-  fireEvent.focus(input);
-  fireEvent.change(input, { target: { value: "Feature-R2" } });
+  expect(input).toHaveTextContent("master");
+  input.getBoundingClientRect = () => new DOMRect(10, 20, 210, 36);
+  fireEvent.click(input);
+  const search = await screen.findByPlaceholderText("搜索商家中心预览分支");
+  expect(search.value).toBe("");
+  expect(await screen.findByRole("option", {name:"master"})).toBeTruthy();
+  expect(screen.getByRole("option", {name:"Feature-R2"})).toBeTruthy();
+  fireEvent.change(search, { target: { value: "r2" } });
+  expect(screen.queryByRole("option", {name:"master"})).toBeNull();
+  fireEvent.click(screen.getByRole("option"));
+  expect(input).toHaveTextContent("Feature-R2");
   fireEvent.click(screen.getByText("启动"));
   await waitFor(() =>
     expect(write).toHaveBeenCalledWith("/sessions/chat1/dev-environment", {
@@ -182,4 +190,31 @@ test("mini programs use a manual test build", async () => {
   fireEvent.click(screen.getByLabelText("开发环境"));
   expect(await screen.findByText("打测试包")).toBeTruthy();
   expect(screen.getByText(/build:weapp:test/)).toBeTruthy();
+});
+
+test("defaults by issue and repository, independently of the live preview branch", async () => {
+  const second = {...app, name:"huiyuan-system", title:"星济运营平台"};
+  const first = {...app, branch:"feature/需求"};
+  const items = ["master", "feature/需求", ...Array.from({length:120}, (_,i) => "release/"+i)];
+  api.mockImplementation(async (p) => p.includes("?name") ? items : {
+    issue:"req", apps:[first,second], state:{[app.name]:{branch:"other",dir:"app",status:"ready"}},
+  });
+  render(<DevEnvironment chat={chat} />);
+  fireEvent.click(screen.getByLabelText("开发环境"));
+  const trigger = await screen.findByLabelText("商家中心预览分支");
+  expect(trigger).toHaveTextContent("feature/需求");
+  expect(screen.getByText(/正在使用 other/)).toBeTruthy();
+  expect(screen.getByLabelText("星济运营平台预览分支")).toHaveTextContent("master");
+  trigger.getBoundingClientRect = () => new DOMRect(10, 20, 210, 36);
+  fireEvent.click(trigger);
+  expect((await screen.findAllByRole("option")).length).toBe(items.length);
+  fireEvent.click(screen.getByRole("option", {name:"release/119"}));
+  expect(trigger).toHaveTextContent("release/119");
+  fireEvent.click(trigger);
+  expect(screen.getAllByRole("option")).toHaveLength(items.length);
+  fireEvent.keyDown(screen.getByRole("combobox"), {key:"Escape"});
+  expect(screen.getByLabelText("关闭开发环境")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("关闭开发环境"));
+  fireEvent.click(screen.getByLabelText("开发环境"));
+  expect(await screen.findByLabelText("商家中心预览分支")).toHaveTextContent("feature/需求");
 });
