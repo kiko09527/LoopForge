@@ -8,7 +8,7 @@ log=(base/(name+'.log')).absolute()
 state=(base/(name+'.json')).absolute()
 def report(status):
     tmp=state.with_suffix('.new')
-    tmp.write_text(json.dumps(dict(status=status)))
+    tmp.write_text(json.dumps(dict(status=status, hash=str(time.time_ns()) if status=="ready" else "")))
     tmp.replace(state)
 report('installing')
 port=cfg['port']
@@ -26,7 +26,14 @@ def execute(args,limit):
                 output.seek(0)
                 output.truncate()
             output.write(line[:8192])
-            if not port and b'compiled successfully' in line.lower(): report('ready')
+            if not port and not limit:
+                text=re.sub(rb"\x1b\[[0-9;]*[a-zA-Z]", b"", line).lower()
+                if b'compiled with errors' in text or b'failed to compile' in text:
+                    report('error')
+                elif b'compiling' in text or b'webpack building' in text:
+                    report('building')
+                elif (b'compiled successfully' in text or b'compiled with warnings' in text or b'watching...' in text) and Path('dist/weapp/app.json').is_file() and Path('dist/weapp/app.js').is_file():
+                    report('ready')
     t=threading.Thread(target=drain,daemon=True)
     t.start()
     try:

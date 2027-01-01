@@ -128,3 +128,18 @@
     display: none;
   }
 }
+.lf-dev .lf-qr {
+  display: grid;
+  gap: 9px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.lf-dev .lf-qr img {
+  box-sizing: border-box;
+  width: min(236px, 100%);
+  justify-self: center;
+  padding: 10px;
+  border-radius: 10px;
+  background: white;
+}

@@ -43,6 +43,71 @@ const labels = {
   expired: "已回收",
   stopping: "停止中",
 };
+function WechatPreview({ path, issue, live, enabled }) {
+  const [qr, setQR] = useState(null);
+  const [error, setError] = useState("");
+  const [active, activate] = useState(false);
+  const branch = live.branch;
+  useEffect(() => {
+    if (!active) return;
+    let closed = false, timer;
+    const send = (operation) => api(path, {
+      method: "POST",
+      headers: { "X-LoopForge-Preview": "wechat" },
+      body: JSON.stringify({ name: "benefit-app", issue, branch, operation }),
+    });
+    async function update(operation) {
+      try {
+        const next = await send(operation);
+        if (closed) return;
+        if (next.status === "closed" || next.status === "error") {
+          throw new Error(next.status === "closed" ? "扫码已结束，请重新连接。" : "远程工具未能完成登录或预览，请确认微信开发权限后重试。");
+        }
+        setQR(next);
+        timer = setTimeout(() => update("qr-status"), next.status === "preview" ? 5000 : 2000);
+      } catch (e) {
+        if (!closed) {
+          setError(e.message);
+          activate(false);
+        }
+      }
+    }
+    update("qr-start");
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+      send("qr-close").catch(() => {});
+    };
+  }, [active, path, issue, branch]);
+  if (!enabled) return <small>远程微信工具尚未配置，当前仅编译。</small>;
+  const titles = {
+    starting: "正在启动远程微信工具…",
+    login: "第一步 · 微信扫码登录远程开发者工具",
+    packing: "正在生成小程序预览码…",
+    building: "代码已变化，等待重新编译…",
+    preview: "第二步 · 微信扫码打开小程序",
+  };
+  return (
+    <div className="lf-qr">
+      {active ? (
+        <>
+          <strong role="status">{titles[qr?.status || "starting"]}</strong>
+          {qr?.image && <img src={qr.image} alt={qr.status === "login" ? "微信开发者工具登录码" : "小程序预览码"} />}
+          <small>二维码仅你可见。保持面板打开，重新编译后自动更新预览码。15 分钟后结束。</small>
+          <button onClick={() => activate(false)}>结束扫码预览</button>
+        </>
+      ) : (
+        <>
+          {error && <p role="alert">{error}</p>}
+          <small>在独立容器中使用社区移植版微信开发者工具。扫码登录后会向微信提交当前分支的预览包。</small>
+          <button className="primary" disabled={live.status !== "ready"}
+            onClick={() => { setQR(null); setError(""); activate(true); }}>微信扫码预览</button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function DevEnvironment({ chat, commandRef, onRepair }) {
   const path = sessionPath(chat.session.id) + "/dev-environment";
   const [open, show] = useState(false),
@@ -307,7 +372,7 @@ export default function DevEnvironment({ chat, commandRef, onRepair }) {
                         </div>
                         <small>
                           {k} ·{" "}
-                          {a.port ? "Web · " + a.port : "微信小程序 · 仅编译"}
+                          {a.port ? "Web · " + a.port : (data.wechat ? "微信小程序" : "微信小程序 · 仅编译")}
                           {a.limit > 0 && ` · 全站占用 ${a.used}/${a.limit}`}
                         </small>
                         {a.repository && (
@@ -421,6 +486,9 @@ export default function DevEnvironment({ chat, commandRef, onRepair }) {
                                 刷新分支
                               </button>
                             </div>
+                            {k === "benefit-app" && v?.run && !pending && (
+                              <WechatPreview key={v.run + v.branch} path={path} issue={data.issue} live={v} enabled={data.wechat} />
+                            )}
                             {logs === k && (
                               <pre>{v?.progress || v?.log || v?.error || labels[v?.status] || "等待构建输出…"}</pre>
                             )}

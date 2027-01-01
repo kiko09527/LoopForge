@@ -74,6 +74,7 @@ type devEnvironmentHandlers struct {
 	*assistantHandlers
 	mu        sync.Mutex
 	instances map[devKey]devInstance
+	qr        map[qrKey]*qrJob
 	locks     [32]sync.Mutex
 }
 
@@ -220,11 +221,11 @@ func (h *devEnvironmentHandlers) handle(c *gin.Context) {
 			}
 			state[app.Name] = v
 		}
-		c.JSON(200, gin.H{"issue": issue.ID, "number": issue.Number, "title": issue.Title, "apps": apps, "state": state, "perUser": devLimit("LOOPFORGE_DEV_PER_USER", 3), "total": devLimit("LOOPFORGE_DEV_TOTAL", 10), "idle": int(engine.ConversationWorkspaceIdleTimeout().Minutes())})
+		c.JSON(200, gin.H{"wechat": miniEnabled(issue.ProjectID, id), "issue": issue.ID, "number": issue.Number, "title": issue.Title, "apps": apps, "state": state, "perUser": devLimit("LOOPFORGE_DEV_PER_USER", 3), "total": devLimit("LOOPFORGE_DEV_TOTAL", 10), "idle": int(engine.ConversationWorkspaceIdleTimeout().Minutes())})
 		return
 	}
 	var body struct{ Issue, Name, Branch, Operation string }
-	if c.ShouldBindJSON(&body) != nil || body.Issue != issue.ID || !slices.Contains([]string{"start", "stop", "restart"}, body.Operation) {
+	if c.ShouldBindJSON(&body) != nil || body.Issue != issue.ID || !slices.Contains([]string{"start", "stop", "restart", "qr-start", "qr-status", "qr-close"}, body.Operation) {
 		c.JSON(409, gin.H{"error": "需求已变化或请求无效，请刷新"})
 		return
 	}
@@ -242,6 +243,14 @@ func (h *devEnvironmentHandlers) handle(c *gin.Context) {
 	stop := body.Operation == "stop"
 	if !stop && (app.Repository == "" || !domain.ValidNewWorkBranchName(body.Branch) || issue.Completed()) {
 		c.JSON(409, gin.H{"error": "请选择有效分支，并使用未完成需求的云端普通对话"})
+		return
+	}
+	if strings.HasPrefix(body.Operation, "qr-") {
+		if c.GetHeader("Origin") != os.Getenv("LOOPFORGE_WECHAT_ORIGIN") || !strings.HasPrefix(c.GetHeader("Origin"), "https://") || c.GetHeader("X-LoopForge-Preview") != "wechat" || c.ContentType() != "application/json" {
+			c.JSON(403, gin.H{"error": "无效的预览请求"})
+			return
+		}
+		h.miniAction(c, qrKey{key, user.ID, id}, body.Branch, body.Operation)
 		return
 	}
 	h.mu.Lock()
@@ -486,7 +495,7 @@ func (h *devEnvironmentHandlers) execute(k devKey, source devSource, user domain
 	progress("检查预览进程")
 	data, _ := json.Marshal(gin.H{"name": a.Name, "port": a.Port, "dir": dir, "registry": devRegistry(k.Project, a.Name), "timeout": devLimit("LOOPFORGE_DEV_INSTALL_SECONDS", 900)})
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
-	cmd := "exec python3 -c " + quote(devStart) + " " + quote(string(data)) + " " + quote("const previewLoaderSource = " + strconv.Quote(devRedirectLoader) + ";\n" + devServer)
+	cmd := "exec python3 -c " + quote(devStart) + " " + quote(string(data)) + " " + quote("const previewLoaderSource = "+strconv.Quote(devRedirectLoader)+";\n"+devServer)
 	service := "lf-" + a.Name
 	if _, e := h.engine.WorkspacePreviewService(ctx, run, domain.WorkspacePreviewServiceRequest{Operation: "stop", Name: service}); e != nil {
 		err = devPreviewError(run.ID, a.Name, "检查预览进程", ctx, e)
