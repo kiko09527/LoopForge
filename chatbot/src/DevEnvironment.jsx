@@ -99,7 +99,7 @@ function WechatPreview({ path, issue, live, enabled }) {
     preview_project: "微信工具报告项目配置或 AppID 错误。",
     preview_timeout: "微信工具生成预览码超过 4 分钟。",
     preview_error: "微信工具未生成预览码，未识别到具体原因。",
-    building: "代码已变化，等待重新编译…",
+    building: "等待测试包就绪…",
     preview: "第二步 · 微信扫码打开小程序",
   };
   return (
@@ -107,9 +107,9 @@ function WechatPreview({ path, issue, live, enabled }) {
       {active ? (
         <>
           <strong role="status">{titles[qr?.status || "starting"]}</strong>
-          {qr?.status?.startsWith("preview_") && <small>登录仍保留。修改代码并重新编译后会自动重试，或结束本次预览。</small>}
+          {qr?.status?.startsWith("preview_") && <small>请结束扫码预览，检查并重新打测试包。</small>}
           {qr?.image && <img ref={image} src={qr.image} alt={qr.status === "login" ? "微信开发者工具登录码" : "小程序预览码"} />}
-          <small>二维码仅你可见。保持面板打开，重新编译后自动更新预览码。15 分钟后结束。</small>
+          <small>二维码仅你可见。请保持面板打开。15 分钟后结束。</small>
           <button onClick={() => activate(false)}>结束扫码预览</button>
         </>
       ) : (
@@ -382,13 +382,14 @@ export default function DevEnvironment({ chat, commandRef, onRepair }) {
                           <strong>{a.title}</strong>
                           <span className={v?.status}>
                             {a.repository
-                              ? v?.progress || labels[v?.status] || "未启动"
+                              ? v?.progress || (!a.port && v?.status === "ready" ? "测试包已就绪" : labels[v?.status]) || "未启动"
                               : "项目未关联"}
                           </span>
                         </div>
                         <small>
                           {k} ·{" "}
                           {a.port ? "Web · " + a.port : (data.wechat ? "微信小程序" : "微信小程序 · 仅编译")}
+                          {!a.port && " · build:weapp:test · 手动打包"}
                           {a.limit > 0 && ` · 全站占用 ${a.used}/${a.limit}`}
                         </small>
                         {a.repository && (
@@ -472,13 +473,11 @@ export default function DevEnvironment({ chat, commandRef, onRepair }) {
                                   act([a], v ? "restart" : "start")
                                 }
                               >
-                                {v
+                                {!a.port ? (v ? (sel !== v.branch ? "切换并打包" : "重新打包") : "打测试包") : v
                                   ? sel !== v.branch
                                     ? "切换并重启"
                                     : "重启"
-                                  : a.port
-                                    ? "启动"
-                                    : "编译"}
+                                  : "启动"}
                               </button>
                               {v && (
                                 <>

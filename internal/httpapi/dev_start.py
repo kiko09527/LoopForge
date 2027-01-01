@@ -26,14 +26,6 @@ def execute(args,limit):
                 output.seek(0)
                 output.truncate()
             output.write(line[:8192])
-            if not port and not limit:
-                text=re.sub(rb"\x1b\[[0-9;]*[a-zA-Z]", b"", line).lower()
-                if b'compiled with errors' in text or b'failed to compile' in text:
-                    report('error')
-                elif b'compiling' in text or b'webpack building' in text:
-                    report('building')
-                elif (b'compiled successfully' in text or b'compiled with warnings' in text or b'watching...' in text) and Path('dist/weapp/app.json').is_file() and Path('dist/weapp/app.js').is_file():
-                    report('ready')
     t=threading.Thread(target=drain,daemon=True)
     t.start()
     try:
@@ -51,6 +43,45 @@ def execute(args,limit):
     except subprocess.TimeoutExpired:
         p.terminate()
         raise RuntimeError('依赖安装超时，请检查 npm 源和网络')
+def test_package():
+    # build.js rewrites app configuration. Run it in a clean copy so neither
+    # generated config nor stale dev output can enter the next build.
+    import shutil, tempfile
+    src = Path.cwd()
+    dest = state.parent / "weapp-test"
+    with tempfile.TemporaryDirectory(prefix="lf-weapp-") as temp:
+        project = Path(temp) / "app"
+        shutil.copytree(src, project, symlinks=True, ignore=shutil.ignore_patterns(
+            ".git", ".agentflow", "node_modules", "dist", ".swc", ".npmrc", ".cnpmrc", "*.log"))
+        (project / "node_modules").symlink_to(src / "node_modules", target_is_directory=True)
+        output.write(b"npm run build:weapp:test\n")
+        failed = False
+        complete = False
+        with subprocess.Popen(["npm", "run", "build:weapp:test"], cwd=project, env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+            for line in proc.stdout:
+                if output.tell() > 256*1024:
+                    output.seek(0)
+                    output.truncate()
+                output.write(line[:8192])
+                text = re.sub(rb"\x1b\[[0-9;]*[a-zA-Z]", b"", line).lower()
+                failed |= b"compiled with errors" in text or b"failed to compile" in text
+                complete |= b"compiled successfully" in text or b"compiled with warnings" in text
+        dist = project / "dist/weapp"
+        if proc.returncode or failed or not complete or not all((dist / f).is_file() for f in ("app.js", "app.json")):
+            raise RuntimeError("测试打包失败，请检查上方日志")
+        with tempfile.TemporaryDirectory(dir=state.parent) as tmp:
+            staged = Path(tmp) / "project"
+            shutil.copytree(dist, staged / "dist/weapp", symlinks=True, ignore=shutil.ignore_patterns("*.map"))
+            shutil.copyfile(project / "project.config.json", staged / "project.config.json")
+            if dest.exists():
+                shutil.rmtree(dest)
+            staged.rename(dest)
+    report("ready")
+    # Keep the service lease until stop/rebuild. No watcher or idle polling.
+    threading.Event().wait()
+
+
 with log.absolute().open('wb',buffering=0) as output:
     try:
         if port:
@@ -87,9 +118,7 @@ with log.absolute().open('wb',buffering=0) as output:
         if port:
             execute(['node','-e',sys.argv[2]],None)
         else:
-            execute(['npm','run','dev:weapp'],None)
-            # build.js can exit zero after its forked watcher crashes.
-            raise RuntimeError('小程序编译监听已退出，请检查上方日志')
+            test_package()
     except Exception as e:
         output.write(str(e).encode())
         report('error')

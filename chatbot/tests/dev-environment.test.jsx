@@ -174,3 +174,12 @@ test("keeps the viewer session open after a package size error", async () => {
   expect(screen.getByText("结束扫码预览")).toBeTruthy();
   expect(screen.queryByAltText("微信开发者工具登录码")).toBeNull();
 });
+
+test("mini programs use a manual test build", async () => {
+  const mini = {...app, name:"benefit-app", title:"小程序", port:0};
+  api.mockResolvedValue({issue:"req", wechat:true, apps:[mini], state:{}});
+  render(<DevEnvironment chat={chat} />);
+  fireEvent.click(screen.getByLabelText("开发环境"));
+  expect(await screen.findByText("打测试包")).toBeTruthy();
+  expect(screen.getByText(/build:weapp:test/)).toBeTruthy();
+});

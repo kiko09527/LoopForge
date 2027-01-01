@@ -395,14 +395,14 @@ func TestDevDiagnostic(t *testing.T) {
 	}
 }
 
-func TestDevMiniLockedDependenciesAndWatcherExit(t *testing.T) {
+func TestDevMiniLockedDependenciesAndMissingBuild(t *testing.T) {
 	root := t.TempDir()
 	for name, body := range map[string]string{
 		"app/package.json":                      `{"devDependencies":{"@tarojs/cli":"3.6.15","webpack":"^5.88.2"}}`,
 		"app/yarn.lock":                         "webpack@^5.88.2:\n  version \"5.89.0\"\nenhanced-resolve@^5.15.0, enhanced-resolve@^5.7.0:\n  version \"5.15.0\"\n",
 		"app/node_modules/.bin/taro":            "",
 		"app/node_modules/webpack/package.json": `{"version":"5.114.5"}`,
-		"bin/npm":                               "#!/bin/sh\necho \"$@\" >> ../called\n",
+		"bin/npm":                               "#!/bin/sh\necho \"$@\" >> \"$CALLS\"\n",
 	} {
 		path := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -414,12 +414,12 @@ func TestDevMiniLockedDependenciesAndWatcherExit(t *testing.T) {
 	}
 	cmd := exec.Command("python3", "-c", devStart, `{"dir":"app","name":"benefit-app","port":0,"timeout":5}`, "")
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "PATH="+filepath.Join(root, "bin")+":"+os.Getenv("PATH"))
+	cmd.Env = append(os.Environ(), "CALLS="+filepath.Join(root, "called"), "PATH="+filepath.Join(root, "bin")+":"+os.Getenv("PATH"))
 	if cmd.Run() == nil {
-		t.Fatal("unexpected watcher exit ignored")
+		t.Fatal("missing test package ignored")
 	}
 	calls, err := os.ReadFile(filepath.Join(root, "called"))
-	if err != nil || !strings.Contains(string(calls), "install --no-save webpack@5.89.0 enhanced-resolve@5.15.0") || !strings.Contains(string(calls), "run dev:weapp") {
+	if err != nil || !strings.Contains(string(calls), "install --no-save webpack@5.89.0 enhanced-resolve@5.15.0") || !strings.Contains(string(calls), "run build:weapp:test") || strings.Contains(string(calls), "dev:weapp") {
 		t.Fatal(string(calls), err)
 	}
 	var v devInstance
@@ -436,4 +436,60 @@ func TestDevSandboxTimeout(t *testing.T) {
 			t.Fatalf("warm timeout for %q = %v", value, got)
 		}
 	}
+}
+
+func TestDevMiniTestPackageOnly(t *testing.T) {
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"app/node_modules/.bin/taro": "",
+		"app/dist/weapp/app.js":      "old",
+		"app/project.config.json":    "{}",
+		"bin/npm": `#!/bin/sh
+set -e
+test "$*" = "run build:weapp:test"
+test ! -e dist/weapp/app.js
+mkdir -p dist/weapp
+echo test >dist/weapp/app.js
+echo '{}' >dist/weapp/app.json
+echo "Webpack Compiled successfully"
+`,
+	} {
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "python3", "-c", devStart, `{"dir":"app","name":"benefit-app","port":0,"timeout":5}`, "")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "PATH="+filepath.Join(root, "bin")+":"+os.Getenv("PATH"))
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { cancel(); cmd.Wait() }()
+	for ctx.Err() == nil {
+		var v devInstance
+		readDevState(root, "benefit-app", &v, false, domain.User{})
+		if v.Status == "error" {
+			t.Fatal("test build failed")
+		}
+		if v.Status == "ready" {
+			for file, want := range map[string]string{
+				"app/dist/weapp/app.js":                                "old",
+				".agentflow/dev-services/weapp-test/dist/weapp/app.js": "test",
+			} {
+				got, err := os.ReadFile(filepath.Join(root, file))
+				if err != nil || strings.TrimSpace(string(got)) != want {
+					t.Fatal(file, err)
+				}
+			}
+			return
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	t.Fatal("package was not ready")
 }

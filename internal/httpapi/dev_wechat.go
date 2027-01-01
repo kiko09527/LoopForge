@@ -361,7 +361,7 @@ func (h *devEnvironmentHandlers) sendMini(k qrKey, job *qrJob, root, hash string
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	if err = miniArchive(root, job.instance.Dir, os.Getenv("LOOPFORGE_WECHAT_APPID"), f); err != nil {
+	if err = miniArchive(root, ".agentflow/dev-services/weapp-test", os.Getenv("LOOPFORGE_WECHAT_APPID"), f); err != nil {
 		return err
 	}
 	if _, current := h.miniState(k, job.instance); current != hash {
