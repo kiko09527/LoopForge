@@ -372,11 +372,22 @@ func readDevState(root, name string, v *devInstance, logs bool, user domain.User
 	}
 }
 
+// Rootless Docker with vfs copies the image on create. Allow workspace
+// restoration and process checks their own time outside that cold start.
+func devSandboxTimeout() time.Duration {
+	return time.Duration(min(devLimit("LOOPFORGE_DEV_WARM_MINUTES", 8), 30)) * time.Minute
+}
+
 func (h *devEnvironmentHandlers) execute(k devKey, source devSource, user domain.User, a devApp, old devInstance, branch string, stop bool) {
 	lock := &h.locks[sha256.Sum256([]byte(source.Session))[0]%32]
 	lock.Lock()
 	defer lock.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+	warmTimeout := devSandboxTimeout()
+	timeout := 6 * time.Minute
+	if !stop {
+		timeout += warmTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	var err error
 	defer func() {
@@ -478,8 +489,8 @@ func (h *devEnvironmentHandlers) execute(k devKey, source devSource, user domain
 		err = errors.New("需求或工作区已切换")
 		return
 	}
-	progress("启动 Docker 沙箱，首次准备最多 3 分钟")
-	warm, cancelWarm := context.WithTimeout(ctx, 3*time.Minute)
+	progress(fmt.Sprintf("启动 Docker 沙箱，首次准备最多 %d 分钟", warmTimeout/time.Minute))
+	warm, cancelWarm := context.WithTimeout(ctx, warmTimeout)
 	e = h.engine.WarmLocalPreviewSandbox(warm, run)
 	if e != nil {
 		err = devPreviewError(run.ID, a.Name, "启动 Docker 沙箱", warm, e)

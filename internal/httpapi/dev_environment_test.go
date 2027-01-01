@@ -428,3 +428,12 @@ func TestDevMiniLockedDependenciesAndWatcherExit(t *testing.T) {
 		t.Fatal(v.Status)
 	}
 }
+
+func TestDevSandboxTimeout(t *testing.T) {
+	for value, minutes := range map[string]time.Duration{"": 8, "0": 8, "12": 12, "90": 30} {
+		t.Setenv("LOOPFORGE_DEV_WARM_MINUTES", value)
+		if got := devSandboxTimeout(); got != minutes*time.Minute {
+			t.Fatalf("warm timeout for %q = %v", value, got)
+		}
+	}
+}
