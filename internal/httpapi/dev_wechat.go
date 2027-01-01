@@ -49,10 +49,8 @@ var miniID = regexp.MustCompile(`^wx[a-f0-9]{16}$`)
 
 var miniImage = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 
-func miniEnabled(project, session string) bool {
-	target, chat := os.Getenv("LOOPFORGE_WECHAT_PROJECT"), os.Getenv("LOOPFORGE_WECHAT_CHAT")
-	return project != "" && session != "" && (target != "" || chat != "") &&
-		(target == "" || target == project) && (chat == "" || chat == session) &&
+func miniEnabled(project, session, issue string) bool {
+	return session != "" && devScopeAllowed("LOOPFORGE_WECHAT", project, session, issue) &&
 		miniID.MatchString(os.Getenv("LOOPFORGE_WECHAT_APPID")) && miniImage.MatchString(os.Getenv("LOOPFORGE_WECHAT_IMAGE"))
 }
 
@@ -184,7 +182,7 @@ func (h *devEnvironmentHandlers) miniState(k qrKey, v devInstance) (string, stri
 }
 
 func (h *devEnvironmentHandlers) miniAction(c *gin.Context, k qrKey, branch, operation string) {
-	if !miniEnabled(k.Project, k.session) || k.Name != "benefit-app" {
+	if !miniEnabled(k.Project, k.session, k.Issue) || k.Name != "benefit-app" {
 		c.JSON(409, gin.H{"error": "当前项目尚未配置远程微信工具"})
 		return
 	}

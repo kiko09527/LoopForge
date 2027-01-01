@@ -344,12 +344,12 @@ func TestDevProfileOrigin(t *testing.T) {
 	t.Setenv("LOOPFORGE_DEV_PROFILE_PROJECT", "selected")
 	const origin = "https://preview.example.org"
 	t.Setenv("LOOPFORGE_DEV_PROFILE_ORIGIN", origin)
-	if devProfileOrigin("selected", "chat-demo") != origin || devProfileOrigin("other", "chat-demo") != "" || devProfileOrigin("", "chat-demo") != "" {
+	if devProfileOrigin("selected", "chat-demo", "") != origin || devProfileOrigin("other", "chat-demo", "") != "" || devProfileOrigin("", "chat-demo", "") != "" {
 		t.Fatal("profile must be restricted to the configured project")
 	}
 	for _, invalid := range []string{"", "http://preview.example.org", "https://user@example.org", "https://example.org/path", "https://example.org?q", "https://example.org#test"} {
 		t.Setenv("LOOPFORGE_DEV_PROFILE_ORIGIN", invalid)
-		if devProfileOrigin("selected", "chat-demo") != "" {
+		if devProfileOrigin("selected", "chat-demo", "") != "" {
 			t.Errorf("accepted invalid origin %q", invalid)
 		}
 	}
@@ -360,15 +360,15 @@ func TestDevProfileChatScope(t *testing.T) {
 	t.Setenv("LOOPFORGE_DEV_PROFILE_ORIGIN", origin)
 	t.Setenv("LOOPFORGE_DEV_PROFILE_PROJECT", "")
 	t.Setenv("LOOPFORGE_DEV_PROFILE_CHAT", "")
-	if devProfileOrigin("p", "demo") != "" {
+	if devProfileOrigin("p", "demo", "") != "" {
 		t.Fatal("missing scope must disable profile")
 	}
 	t.Setenv("LOOPFORGE_DEV_PROFILE_CHAT", "demo")
-	if devProfileOrigin("p", "demo") != origin || devProfileOrigin("p", "other") != "" {
+	if devProfileOrigin("p", "demo", "") != origin || devProfileOrigin("p", "other", "") != "" {
 		t.Fatal("profile limited to selected workspace chat")
 	}
 	t.Setenv("LOOPFORGE_DEV_PROFILE_PROJECT", "other")
-	if devProfileOrigin("p", "demo") != "" {
+	if devProfileOrigin("p", "demo", "") != "" {
 		t.Fatal("both restrictions must hold when configured")
 	}
 }
@@ -520,4 +520,31 @@ preact@^10.11.3, preact@~10.11.1:
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatal(string(out), err)
 	}
+}
+
+func TestDevAdditionalGrant(t *testing.T) {
+	for _, prefix := range []string{"LOOPFORGE_DEV_PROFILE", "LOOPFORGE_WECHAT"} {
+		t.Setenv(prefix+"_PROJECT", "")
+		t.Setenv(prefix+"_CHAT", "old")
+		t.Setenv(prefix+"_EXTRA", "new:one")
+	}
+	t.Setenv("LOOPFORGE_DEV_PROFILE_ORIGIN", "https://preview.example.org")
+	t.Setenv("LOOPFORGE_WECHAT_APPID", "wx0123456789abcdef")
+	t.Setenv("LOOPFORGE_WECHAT_IMAGE", "sha256:"+strings.Repeat("a", 64))
+	check := func(chat, issue string, web, mini bool) {
+		t.Helper()
+		if (devProfileOrigin("p", chat, issue) != "") != web || miniEnabled("p", chat, issue) != mini {
+			t.Errorf("wrong scope for %q %q", chat, issue)
+		}
+	}
+	check("old", "two", true, true)
+	check("new", "one", true, true)
+	check("new", "two", false, false)
+	check("new", "", false, false)
+	check("other", "one", false, false)
+	t.Setenv("LOOPFORGE_WECHAT_EXTRA", "new:")
+	check("new", "one", true, false)
+	check("new", "", false, false)
+	t.Setenv("LOOPFORGE_DEV_PROFILE_ORIGIN", "http://preview.example.org")
+	check("new", "one", false, false)
 }

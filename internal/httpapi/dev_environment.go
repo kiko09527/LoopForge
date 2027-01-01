@@ -221,7 +221,7 @@ func (h *devEnvironmentHandlers) handle(c *gin.Context) {
 			}
 			state[app.Name] = v
 		}
-		c.JSON(200, gin.H{"wechat": miniEnabled(issue.ProjectID, id), "issue": issue.ID, "number": issue.Number, "title": issue.Title, "apps": apps, "state": state, "perUser": devLimit("LOOPFORGE_DEV_PER_USER", 3), "total": devLimit("LOOPFORGE_DEV_TOTAL", 10), "idle": int(engine.ConversationWorkspaceIdleTimeout().Minutes())})
+		c.JSON(200, gin.H{"wechat": miniEnabled(issue.ProjectID, id, issue.ID), "issue": issue.ID, "number": issue.Number, "title": issue.Title, "apps": apps, "state": state, "perUser": devLimit("LOOPFORGE_DEV_PER_USER", 3), "total": devLimit("LOOPFORGE_DEV_TOTAL", 10), "idle": int(engine.ConversationWorkspaceIdleTimeout().Minutes())})
 		return
 	}
 	var body struct{ Issue, Name, Branch, Operation string }
@@ -578,7 +578,7 @@ func (h *devEnvironmentHandlers) managedPreview(run domain.Run, port int) (strin
 	if !ok || v.Status == "stopping" {
 		return "", false
 	}
-	return devProfileOrigin(k.Project, v.source.Session), true
+	return devProfileOrigin(k.Project, v.source.Session, k.Issue), true
 }
 
 func (h *devEnvironmentHandlers) buildState(run domain.Run, port int) (devInstance, bool) {
@@ -609,14 +609,25 @@ func (h *devEnvironmentHandlers) lookupPreview(run domain.Run, port int) (devKey
 	return devKey{}, devInstance{}, false
 }
 
+// An additional grant is a single chat:issue pair. Rebinding either side
+// must not transfer that grant to a different workspace.
+func devScopeAllowed(prefix, project, session, issue string) bool {
+	if project == "" {
+		return false
+	}
+	chat, id, ok := strings.Cut(os.Getenv(prefix+"_EXTRA"), ":")
+	if ok && chat != "" && id != "" && chat == session && id == issue {
+		return true
+	}
+	target, chat := os.Getenv(prefix+"_PROJECT"), os.Getenv(prefix+"_CHAT")
+	return (target != "" || chat != "") && (target == "" || target == project) && (chat == "" || chat == session)
+}
+
 // Only an administrator-selected project or chat on its dedicated HTTPS origin can
 // opt in to the test application's display profile. Never infer it from
 // previewEnv, a branch name, a request header or a parent-domain suffix.
-func devProfileOrigin(project, session string) string {
-	target := os.Getenv("LOOPFORGE_DEV_PROFILE_PROJECT")
-	chat := os.Getenv("LOOPFORGE_DEV_PROFILE_CHAT")
-	if project == "" || (target == "" && chat == "") ||
-		(target != "" && target != project) || (chat != "" && chat != session) {
+func devProfileOrigin(project, session, issue string) string {
+	if !devScopeAllowed("LOOPFORGE_DEV_PROFILE", project, session, issue) {
 		return ""
 	}
 	raw := os.Getenv("LOOPFORGE_DEV_PROFILE_ORIGIN")
