@@ -277,7 +277,7 @@ function projectAdminFormHTML(d,ctx){
       ${paRow('Workspace ID','TAPD 项目 URL 中 /tapd_fe/ 后的数字。',`<input class="pa-input mono" name="tapdWorkspaceId" value="${escapeHTML(d.tapdWorkspaceId||'')}" placeholder="例如 20375341" spellcheck="false">`)}
       ${paRow('Iteration ID','可选，只导入该迭代内的需求。',`<input class="pa-input mono" name="tapdIterationId" value="${escapeHTML(d.tapdIterationId||'')}" placeholder="留空导入全部" spellcheck="false">`)}
     </div>`):'')+paSection('危险操作','',`<div class="pa-rows">${projectDeleteRow(saved)}${configured?paRow(`清除已保存的 TAPD 配置${configured?' <span class="pa-chip">当前已配置</span>':''}`,'保存项目设置时同时清空 Workspace 与 Iteration，已导入的需求不受影响。',`<label class="pa-switch-wrap"><input type="checkbox" name="tapdClear" role="switch" ${d.tapdClear?'checked':''} aria-label="清除已保存的 TAPD 配置"><span class="pa-switch danger"></span></label>`,{attrs:' data-pa-row-inline'}):''}</div>`);
-  const panels={basic,sharedModel:paSection('共享模型','本项目默认使用平台配置。项目 Owner 可单独设置，修改只影响本项目。','<div data-shared-model-panel>加载中…</div>'),repos:paSection('代码仓库','Agent 执行 LOOP 时会克隆这些仓库。仓库保存后立即生效，无需点「保存项目设置」。',`<div data-pa-repo-box>${projectRepoListHTML(repos,saved?.defaultRepositoryId||'')}</div>`,repos.length?'<button type="button" class="button ghost small" data-repo-add>＋ 添加仓库</button>':''),members:projectMembersPanelHTML(d,saved),tapd:tapdPanel};
+  const panels={basic,sharedModel:paSection('共享模型','本项目默认使用平台配置。项目 Owner 和平台管理员可单独设置，修改只影响本项目。','<div data-shared-model-panel>加载中…</div>'),repos:paSection('代码仓库','Agent 执行 LOOP 时会克隆这些仓库。仓库保存后立即生效，无需点「保存项目设置」。',`<div data-pa-repo-box>${projectRepoListHTML(repos,saved?.defaultRepositoryId||'')}</div>`,repos.length?'<button type="button" class="button ghost small" data-repo-add>＋ 添加仓库</button>':''),members:projectMembersPanelHTML(d,saved),tapd:tapdPanel};
   const tab=state.projectAdminTab||'basic';
   return PROJECT_ADMIN_TABS.map(t=>`<section class="pa-panel" data-pa-panel="${t.id}" id="paPanel-${t.id}" role="tabpanel" aria-labelledby="paTab-${t.id}"${t.id===tab?'':' hidden'}>${creating&&t.id!=='basic'?'':panels[t.id]}</section>`).join('')
     +`<div class="pa-savebar-dock"><div class="pa-savebar" data-pa-savebar inert><span class="pa-savebar-tx"><i></i><span data-pa-savebar-text>有未保存的修改</span></span><button type="button" class="button ghost" data-pa-discard>放弃修改</button><button type="submit" class="button primary" data-pa-submit>保存项目设置</button></div></div>`;
@@ -900,7 +900,9 @@ async function loadSharedModelPanel(form,id){
     if(!host.isConnected)return;
     if(!info.settings){host.textContent='服务器未启用共享模型服务。';return}
     const {settings,editable}=info;
-    const projectName=platform?'平台管理':escapeHTML(state.data.projects.find(item=>item.id===id)?.name||id);
+    const project=platform?null:state.data.projects.find(item=>item.id===id);
+    const projectName=platform?'平台管理':escapeHTML(project?.name||id);
+    const owner=!platform&&project?.ownerId&&Number(project.ownerId)===Number(state.currentUser?.id);
     function source(){
       if(!settings.model)return platform?'未配置':'平台未配置 · 可为本项目单独配置';
       if(platform)return '平台默认';
@@ -909,7 +911,7 @@ async function loadSharedModelPanel(form,id){
     }
     const rows=[
       paRow('配置来源',projectName,'<span data-model-source>'+source()+'</span>'),
-      paRow('维护权限',platform?'平台管理':'当前项目',platform?'平台管理员 · 可编辑':editable?'项目 Owner · 可编辑':'只读 · 仅本项目 Owner 可编辑'),
+      paRow('维护权限',platform?'平台管理':'当前项目',!editable?'只读 · 项目 Owner 和平台管理员可编辑':owner?'项目 Owner · 可编辑':'平台管理员 · 可编辑'),
       paRow('共享范围','个人密钥优先',platform?'未自定义的项目和无项目对话 · 云端执行':'本项目成员 · 云端执行'),
       paRow('执行器','OpenAI Chat Completions','DeepSeek Harness'),
       paRow('网关地址','更换 HTTPS 地址时须同时填写新密钥。',editable?'<input class="pa-input" aria-label="共享网关地址" data-gateway maxlength="512" autocomplete="off">':escapeHTML(info.baseUrl||'未配置')),
@@ -990,7 +992,7 @@ function projectPermissionPanel(p){
     return `<td><input type="checkbox" aria-label="${name} · ${label}" data-grant="${key}" data-grant-role="${role}" ${checked?'checked':''} ${locked?'disabled':''}></td>`;
   }).join('');
   const rows=[...projectActions,['','管理共享模型']].map(([key,label])=>`<tr><th scope="row">${label}</th>${cells(key,label)}</tr>`).join('');
-  return paSection('权限管理','仅项目 Owner 可修改。成员管理员可审批申请、管理普通成员和只读成员，不能调整自己或维护者。共享模型仅由当前项目 Owner 维护。',
+  return paSection('权限管理','仅项目 Owner 可修改。成员管理员可审批申请、管理普通成员和只读成员，不能调整自己或维护者。共享模型由当前项目 Owner 和平台管理员维护。',
     `<div class="pa-grants" data-role-policy><table><thead><tr><th>操作</th>${roles.map(([,name])=>`<th scope="col">${name}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`,
     owner?'<button type="button" class="button primary small" data-save-grants>保存权限</button>':'');
 }

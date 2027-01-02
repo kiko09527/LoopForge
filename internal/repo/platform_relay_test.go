@@ -32,7 +32,18 @@ func TestPlatformRelayInheritance(t *testing.T) {
 	if p.CanEdit("", 7) {
 		t.Fatal("owner has platform access")
 	}
-	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", u.LoginName)
+	admin := domain.User{ID: 8, StaffID: 8, LoginName: "other-admin"}
+	if err := s.PutUser(admin); err != nil {
+		t.Fatal(err)
+	}
+	if p.ForSettings("other", 8) != nil {
+		t.Fatal("unrelated account can read project settings")
+	}
+	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", u.LoginName+","+admin.LoginName)
+	config := p.ForSettings("other", 8)
+	if config == nil || !config.CanEdit("other", 8) || p.ForProject("other", 8) != nil || config.Shared(config.WithFlash(admin, "", true)) {
+		t.Fatal("settings and execution permissions must remain separate")
+	}
 	a, b := p.ForProject("legacy", 7), p.ForProject("other", 7)
 	old := a.Settings()
 	custom := b.Settings()

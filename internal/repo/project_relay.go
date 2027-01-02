@@ -24,6 +24,15 @@ func (p *FlashRelay) member(uid int64) bool {
 // ForProject returns nil on permission or storage failure. A disabled
 // override must never silently fall back to another gateway.
 func (p *FlashRelay) ForProject(id string, uid int64) *FlashRelay {
+	return p.projectRelay(id, uid, false)
+}
+
+// Administrative access to settings does not grant execution rights.
+func (p *FlashRelay) ForSettings(id string, uid int64) *FlashRelay {
+	return p.projectRelay(id, uid, true)
+}
+
+func (p *FlashRelay) projectRelay(id string, uid int64, settings bool) *FlashRelay {
 	if p == nil || id == "" {
 		return p
 	}
@@ -35,13 +44,13 @@ func (p *FlashRelay) ForProject(id string, uid int64) *FlashRelay {
 	child := p.projects[scope]
 	p.projectsMu.Unlock()
 	if child != nil {
-		if !child.member(uid) {
+		if !child.member(uid) && !(settings && child.CanEdit(id, uid)) {
 			return nil
 		}
 		return child
 	}
 	child = &FlashRelay{store: p.store, defaults: p, ProjectID: id, keys: p.keys, local: p.local, client: p.client, tickets: make(map[string]grant)}
-	if !child.member(uid) {
+	if !child.member(uid) && !(settings && child.CanEdit(id, uid)) {
 		return nil
 	}
 	p.projectsMu.Lock()

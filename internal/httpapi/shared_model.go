@@ -34,7 +34,7 @@ func (h *sharedModelHandlers) serve(c *gin.Context, project string) {
 		return
 	}
 
-	relay = relay.ForProject(project, user.ID)
+	relay = relay.ForSettings(project, user.ID)
 	if relay == nil {
 		c.AbortWithStatusJSON(403, gin.H{"error": "请在有访问权限的项目中维护共享模型"})
 		return

@@ -1,7 +1,7 @@
 # Shared chat model
 
 Platform administrators maintain the default in Settings → Platform management → Shared model.
-A project owner can save an override or restore inheritance in Settings → Project configuration → Shared model.
+A project owner or platform administrator can save an override or restore inheritance in Settings → Project configuration → Shared model.
 Unconfigured platforms offer no default model. A project with its own gateway and key works independently.
 Changing just the model ID keeps using the platform key at the same gateway. Clearing, disabling or moving
 the platform gateway stops this use until a matching key is available. Disabling a project override

@@ -32,18 +32,18 @@ func (p *FlashRelay) Settings() SharedModelSettings {
 }
 func (p *FlashRelay) BaseURL() string { return strings.TrimSuffix(p.upstream, "/chat/completions") }
 func (p *FlashRelay) CanEdit(project string, uid int64) bool {
-	if p.defaults == nil {
-		if project != "" || uid <= 0 {
-			return false
-		}
-		u, ok := p.store.User(uid)
-		return ok && !u.Disabled() && p.store.IsPlatformAdmin(u.LoginName)
-	}
 	if project != p.ProjectID || uid <= 0 {
 		return false
 	}
+	u, ok := p.store.User(uid)
+	if !ok || u.Disabled() {
+		return false
+	}
+	if p.defaults == nil {
+		return project == "" && p.store.IsPlatformAdmin(u.LoginName)
+	}
 	v, ok := p.store.Project(project)
-	return ok && v.ArchivedAt == nil && v.OwnerID == uid && p.allowed(uid)
+	return ok && v.ArchivedAt == nil && (v.OwnerID == uid || p.store.IsPlatformAdmin(u.LoginName))
 }
 func (p *FlashRelay) loadSettings(model string) error {
 	if p.defaults != nil {
