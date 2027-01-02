@@ -41,9 +41,10 @@ if (port === 8085 || port === 8090) {
   fs.writeFileSync(loader, previewLoaderSource, { mode: 0o600 });
   process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
   const utils = path.resolve("src/utils/utils.js");
+  const request = path.resolve("src/utils/request.js");
   config.module.rules.unshift({
     enforce: "pre",
-    test: (resource) => resource === utils,
+    test: (resource) => resource === utils || (port === 8090 && resource === request),
     loader,
   });
 }

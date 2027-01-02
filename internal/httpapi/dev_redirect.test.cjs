@@ -62,3 +62,10 @@ for (const port of [8085, 8090]) {
     assert.equal(dialogs, 1);
   });
 }
+test("store refresh denial reaches the UI without recursive retries", () => {
+  const src = "if (status == 400) {} else if (status == 403) { return request(url, options); }";
+  const execute = new Function("status", "url", transform(src));
+  const denial = execute(403,"https://test.example/api/refreshToken");
+  assert.equal(denial.errorKey,403);
+  assert.match(denial.message,/切换连锁失败/);
+});

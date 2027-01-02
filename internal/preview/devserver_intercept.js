@@ -123,6 +123,30 @@
     }
     return changed ? u.href : href;
   }
+  // Double-submit only the anti-CSRF cookie, never access or refresh credentials.
+  // Read it at request time so rotation is respected. Do not expose it via
+  // document.cookie, modify the caller's headers or follow redirects with it.
+  var refreshURL = typeof __AF_REFRESH_URL__ === "string" ? __AF_REFRESH_URL__ : "";
+  var csrfCookies = profile && port === "8090" && refreshURL &&
+    Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
+  var readCookie = csrfCookies && csrfCookies.get && csrfCookies.get.bind(document);
+  var NativeHeaders = window.Headers;
+  function storeRefresh(input, init) {
+    if (!readCookie || !NativeHeaders || typeof input !== "string" || input !== refreshURL ||
+        !/^https:\/\/[a-zA-Z0-9.-]+\/api\/refreshToken$/.test(input) ||
+        !init || init.method !== "POST" || init.credentials !== "include" ||
+        typeof init.body !== "string") return init;
+    var headers = new NativeHeaders(init.headers);
+    if (headers.get("X-XSRF-TOKEN") || !headers.has("X-XSRF-TOKEN") ||
+        headers.get("client-id") !== "business-app" ||
+        !/^application\/json\b/i.test(headers.get("Content-Type") || "")) return init;
+    var values = readCookie().split(/;\s*/).filter(function (v) { return v.indexOf("XSRF-TOKEN=") === 0; });
+    if (values.length !== 1) return init;
+    var value = values[0].slice("XSRF-TOKEN=".length);
+    if (!/^[a-zA-Z0-9._~%+/=-]{1,1024}$/.test(value)) return init;
+    headers.set("X-XSRF-TOKEN", value);
+    return Object.assign({}, init, { headers: headers, redirect: "error" });
+  }
   var ofetch = window.fetch;
   if (ofetch) {
     window.fetch = function (input, init) {
@@ -134,7 +158,7 @@
           input = fix(input instanceof URL ? input.href : input);
         }
       } catch (e) {}
-      return ofetch.call(this, input, init);
+      return ofetch.call(this, input, storeRefresh(input, init));
     };
   }
   var oopen = XMLHttpRequest.prototype.open;

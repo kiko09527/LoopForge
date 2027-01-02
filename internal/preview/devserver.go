@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -133,8 +134,14 @@ func injectDevServerInterceptWithProfile(html, prefix string, port int, origin, 
 	}
 	originJSON, _ := json.Marshal(origin)
 	cookieJSON, _ := json.Marshal(DevServerCookiePrefix(prefix))
+	// Only a managed store preview may opt into the configured test gateway.
+	refresh := ""
+	if origin != "" && port == 8090 && prefix == os.Getenv("LOOPFORGE_DEV_STORE_CSRF_PREFIX") {
+		refresh = os.Getenv("LOOPFORGE_DEV_STORE_REFRESH_URL")
+	}
+	refreshJSON, _ := json.Marshal(refresh)
 	script := strings.NewReplacer("__AF_PREFIX__", string(prefixJSON), "__AF_PORT__", strconv.Itoa(port),
-		"__AF_COOKIE__", string(cookieJSON), "__AF_PROFILE_ORIGIN__", string(originJSON)).Replace(devServerInterceptJS)
+		"__AF_REFRESH_URL__", string(refreshJSON), "__AF_COOKIE__", string(cookieJSON), "__AF_PROFILE_ORIGIN__", string(originJSON)).Replace(devServerInterceptJS)
 	if hash != "" {
 		hashJSON, _ := json.Marshal(hash)
 		script = strings.NewReplacer("__AF_PREFIX__", string(prefixJSON), "__AF_HASH__", string(hashJSON)).Replace(devReloadJS) + "\n" + script

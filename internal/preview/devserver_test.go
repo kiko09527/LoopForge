@@ -113,3 +113,16 @@ func TestDevServerDisplayProfileOptIn(t *testing.T) {
 		t.Fatal("unexpanded profile setting")
 	}
 }
+
+func TestDevStoreRefreshScope(t *testing.T) {
+	prefix := "/devpreview/run-a/8090"
+	target := "https://store-test.example.org/api/refreshToken"
+	t.Setenv("LOOPFORGE_DEV_STORE_CSRF_PREFIX", prefix)
+	t.Setenv("LOOPFORGE_DEV_STORE_REFRESH_URL", target)
+	for _, path := range []string{prefix, "/devpreview/run-b/8090", "/devpreview/run-a/8085"} {
+		html := RewriteDevServerHTMLWithProfile([]byte("<html><head></head></html>"), path, 8090, "https://preview.example.org", "")
+		if strings.Contains(string(html), target) != (path == prefix) {
+			t.Fatalf("unexpected refresh scope for %s", path)
+		}
+	}
+}

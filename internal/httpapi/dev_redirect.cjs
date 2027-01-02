@@ -29,6 +29,12 @@ module.exports = function previewLoginLoader(source) {
   // The managed apps both decode U_T in getTokenInfo. Keep any scoped
   // profile first, and leave the normal unauthenticated path untouched.
   const profileRead = /(function getTokenInfo\([^)]*\)\s*\{\s*const token = getCookie\(['"]U_T['"]\);)/;
+  // The store client recursively resubmits rejected POSTs without a limit.
+  // Let its existing callback display a single denial instead.
+  source = source.replace(/(else if\s*\(status == 403\)\s*\{)\s*return request\(url, options\);/, `$1
+        return { errorKey: 403, message: url.includes('/api/refreshToken')
+          ? '切换连锁失败（403），登录服务拒绝刷新，请检查测试账号和预览配置'
+          : '请求被拒绝（403），请检查登录状态和操作权限' };`);
   return source.replace(profileRead, `$1
     if (!token && window.__AGENTFLOW_DEV_SERVER__ && window.__AGENTFLOW_DEV_SERVER__.displayProfile) {
       return { ...window.__AGENTFLOW_DEV_SERVER__.displayProfile };
