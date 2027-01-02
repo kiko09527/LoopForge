@@ -8,6 +8,20 @@ import (
 type sharedModelHandlers struct{ *deps }
 
 func (h *sharedModelHandlers) settings(c *gin.Context) {
+	if c.Param("id") == "" {
+		c.AbortWithStatus(404)
+		return
+	}
+	h.serve(c, c.Param("id"))
+}
+func (h *sharedModelHandlers) platform(c *gin.Context) {
+	if !h.isPlatformAdmin(c.Request) {
+		c.AbortWithStatusJSON(403, gin.H{"error": "仅平台管理员可维护默认模型"})
+		return
+	}
+	h.serve(c, "")
+}
+func (h *sharedModelHandlers) serve(c *gin.Context, project string) {
 	user, ok := h.requestUser(c.Request, false)
 	if !ok {
 		c.AbortWithStatus(401)
@@ -19,16 +33,16 @@ func (h *sharedModelHandlers) settings(c *gin.Context) {
 		c.JSON(200, gin.H{"configured": false})
 		return
 	}
-	project := c.Param("id")
+
 	relay = relay.ForProject(project, user.ID)
-	if relay == nil || project == "" {
+	if relay == nil {
 		c.AbortWithStatusJSON(403, gin.H{"error": "请在有访问权限的项目中维护共享模型"})
 		return
 	}
 	edit := relay.CanEdit(project, user.ID)
 	if c.Request.Method != "GET" {
 		if !edit || !botBindingSameOrigin(c) {
-			c.AbortWithStatusJSON(403, gin.H{"error": "仅当前项目 Owner 可维护"})
+			c.AbortWithStatusJSON(403, gin.H{"error": "无维护权限或请求来源无效"})
 			return
 		}
 		var next struct {
@@ -61,6 +75,6 @@ func (h *sharedModelHandlers) settings(c *gin.Context) {
 	if edit {
 		pub = relay.PublicKey()
 	}
-	settings := relay.Settings()
-	c.JSON(200, gin.H{"publicKey": pub, "configured": true, "editable": edit, "projectId": relay.ProjectID, "baseUrl": settings.BaseURL, "settings": settings})
+	settings, hasKey, usesPlatformKey := relay.EditorState()
+	c.JSON(200, gin.H{"publicKey": pub, "configured": hasKey, "usesPlatformKey": usesPlatformKey, "editable": edit, "projectId": relay.ProjectID, "baseUrl": settings.BaseURL, "settings": settings})
 }

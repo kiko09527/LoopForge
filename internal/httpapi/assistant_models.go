@@ -349,8 +349,8 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		}
 		models, pending := assistantEngineModels(c.Request.Context(), user, runnerLogin)
 		if relay := h.repo.FlashRelay.ForProject(projectID, user.ID); relay != nil && !designer && c.Query("schedule") != "1" {
-			config := relay.Settings()
-			if config.Enabled {
+			config, configured, _ := relay.EditorState()
+			if config.Enabled && configured {
 				if relay.Shared(user) {
 					for i, m := range models {
 						if m.Engine == "dsh" {

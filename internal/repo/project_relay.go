@@ -61,15 +61,23 @@ func (p *FlashRelay) ForProject(id string, uid int64) *FlashRelay {
 
 func (p *FlashRelay) inherit(rev int64) {
 	p.settings = p.defaults.settings
-	p.settings.Revision = rev
+	p.settings.Revision = max(rev, p.settings.Revision)
 	p.settings.Inherited = true
 	p.upstream, p.secret, p.sealed = p.defaults.upstream, p.defaults.secret, ""
+	if !p.settings.Enabled {
+		p.secret = ""
+	}
 }
 
 func (p *FlashRelay) Reset(project string, uid, revision int64) error {
 	if !p.CanEdit(project, uid) {
 		return errors.New("not project owner")
 	}
+	if p.defaults == nil {
+		return p.clearPlatform(revision)
+	}
+	p.defaults.projectsMu.Lock()
+	defer p.defaults.projectsMu.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if revision != p.settings.Revision {

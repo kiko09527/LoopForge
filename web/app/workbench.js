@@ -1871,6 +1871,7 @@ function renderPlatformNav(){
 const PLATFORM_TABS=[
   {id:'accounts',zh:'成员账号',en:'Accounts'},
   {id:'admins',zh:'平台管理员',en:'Admins'},
+  {id:'sharedModel',zh:'共享模型',en:'Shared model'},
   {id:'sharedKey',zh:'共享 CodeBuddy Key',en:'Shared CodeBuddy Key'},
   {id:'gitHostTrust',zh:'Git 主机信任',en:'Git Host Trust'},
   {id:'publicUrl',zh:'外部访问地址',en:'Public Address'},
@@ -2041,6 +2042,7 @@ function renderPlatformAdminPanel(){
       </div>
     </div>
     `)}
+    ${platformTabPanel('sharedModel',tab,`<div class="platform-admin-main-card"><div class="pa-sec-h"><h3>平台默认共享模型</h3><p>项目默认继承此配置。单独设置了网关和密钥的项目不受影响。</p></div><div data-shared-model-panel>加载中…</div></div>`)}
     ${platformTabPanel('sharedKey',tab,platformSharedKeyHTML())}
     ${platformTabPanel('gitHostTrust',tab,platformSSHHostTrustHTML()+platformHTTPSHostTrustHTML()+platformHTTPHostTrustHTML())}
     ${platformTabPanel('publicUrl',tab,platformPublicURLHTML())}
@@ -2048,6 +2050,7 @@ function renderPlatformAdminPanel(){
   bindPlatformTabs(host);
   loadPlatformAccounts(host);
   loadPlatformSharedKey(host);
+  loadSharedModelPanel(host, null);
   loadPlatformSSHHosts(host);
   loadPlatformHTTPSHosts(host);
   loadPlatformPublicURL(host);

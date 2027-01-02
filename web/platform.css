@@ -3042,3 +3042,7 @@ textarea.pw-input{height:auto;min-height:64px;padding:9px 12px;line-height:1.55;
 #repoDrawerPicker .pw-preset-actions button{color:inherit;background:transparent;border-color:currentColor}
 #repoDrawerPicker .pw-preset-actions{gap:8px}
 #repoDrawerPicker .button{align-self:flex-start}
+
+[data-shared-model-panel] .platform-shared-key-actions{flex-wrap:wrap;max-width:100%}
+[data-shared-model-panel] [data-reset-model][hidden]{display:none}
+[data-shared-model-panel] .pa-row-ctl{overflow-wrap:anywhere}

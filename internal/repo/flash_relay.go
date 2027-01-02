@@ -43,9 +43,11 @@ type grant struct {
 }
 
 func StartFlashRelay(s *Store, base, secret, project, model string) (*http.Server, error) {
-	u, err := url.Parse(base)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || secret == "" || strings.ContainsAny(secret, " \r\n\t") {
-		return nil, errors.New("invalid shared model configuration")
+	if base != "" || secret != "" || model != "" {
+		u, err := url.Parse(base)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || secret == "" || strings.ContainsAny(secret, " \r\n\t") {
+			return nil, errors.New("invalid shared model configuration")
+		}
 	}
 	host, err := sharedRelayHost(os.Getenv("LOOPFORGE_SHARED_RELAY_IP"))
 	if err != nil {
@@ -61,12 +63,14 @@ func StartFlashRelay(s *Store, base, secret, project, model string) (*http.Serve
 		ln.Close()
 		return nil, err
 	}
-	p.ProjectID = project
+	if base == "" {
+		p.upstream = ""
+	}
 	if len(project) > 51 {
 		ln.Close()
 		return nil, errors.New("invalid sponsor project")
 	}
-	if err := p.loadSettings(model); err != nil {
+	if err := p.loadPlatform(project, model); err != nil {
 		ln.Close()
 		return nil, err
 	}
@@ -109,7 +113,7 @@ func (p *FlashRelay) WithFlash(u domain.User, runner string, execute bool) domai
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	settings := p.settings
-	if !settings.Enabled {
+	if !settings.Enabled || p.secret == "" {
 		return u
 	}
 	key := catalogOnly

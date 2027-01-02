@@ -1,21 +1,20 @@
 # Shared chat model
 
-Set LOOPFORGE_SHARED_FLASH=1, LOOPFORGE_SHARED_PROJECT to the sponsoring
-project ID, LOOPFORGE_SHARED_MODEL to an initial model ID, and
-LOOPFORGE_SHARED_BASE_URL to an HTTPS OpenAI Chat Completions API base.
-Install dsh on the service PATH. Pass one bootstrap token on standard input,
-for example via systemd StandardInput=file:/etc/loopforge/shared.token
-with a root-owned mode 0600 file. Keep the configured credential keyring
-available across upgrades. Serve the UI over HTTPS.
+Platform administrators maintain the default in Settings → Platform management → Shared model.
+A project owner can save an override or restore inheritance in Settings → Project configuration → Shared model.
+Unconfigured platforms offer no default model. A project with its own gateway and key works independently.
+Changing just the model ID keeps using the platform key at the same gateway. Clearing, disabling or moving
+the platform gateway stops this use until a matching key is available. Disabling a project override
+does not enable fallback. Personal credentials stay separate and take priority.
 
-Only the sponsoring project owner can test and save changes in the project's
-Shared Model tab. All active signed-in users can use this model on the
-server host. Personal credentials remain separate. Changing the gateway
-requires a replacement key. Leave the password field empty to keep the key
-for the same endpoint. A saved replacement is encrypted in platform settings
-and takes precedence over the bootstrap key. Keep the bootstrap file for
-startup. Refresh the workbench to load changes.
+Install dsh on the service PATH, serve the UI over HTTPS and keep a persistent credential keyring.
+The relay can start empty. LOOPFORGE_SHARED_FLASH=0 disables the relay entirely.
+Existing installations with LOOPFORGE_SHARED_FLASH=1 can retain their HTTPS LOOPFORGE_SHARED_BASE_URL,
+LOOPFORGE_SHARED_MODEL, and bootstrap token supplied via standard input. The previous LOOPFORGE_SHARED_PROJECT
+value locates legacy settings only. Saving or clearing the platform default writes a dedicated platform record
+that takes precedence over the legacy settings on restart.
 
-The relay checks the account and configured model on every request.
-Saving settings invalidates outstanding tickets. Local tickets expire after
-one hour. Remote runners and isolated networks cannot reach the local relay.
+Only supply a replacement key for an authorized HTTPS gateway. A changed gateway requires a new key.
+The service encrypts replacements at rest. The relay checks the account, project membership and model on each
+request. Saving a project invalidates only that project's tickets. Platform changes invalidate tickets
+for the platform and projects using its credentials. Tickets expire after one hour.

@@ -32,7 +32,14 @@ func (p *FlashRelay) Settings() SharedModelSettings {
 }
 func (p *FlashRelay) BaseURL() string { return strings.TrimSuffix(p.upstream, "/chat/completions") }
 func (p *FlashRelay) CanEdit(project string, uid int64) bool {
-	if p.defaults == nil || project != p.ProjectID || uid <= 0 {
+	if p.defaults == nil {
+		if project != "" || uid <= 0 {
+			return false
+		}
+		u, ok := p.store.User(uid)
+		return ok && !u.Disabled() && p.store.IsPlatformAdmin(u.LoginName)
+	}
+	if project != p.ProjectID || uid <= 0 {
 		return false
 	}
 	v, ok := p.store.Project(project)
@@ -46,7 +53,7 @@ func (p *FlashRelay) loadSettings(model string) error {
 	err := p.store.PlatformSettingsRepo.DB.Where("id = ?", p.rowID()).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		if p.defaults == nil {
-			p.settings = SharedModelSettings{Model: model, Enabled: true}
+			p.settings = SharedModelSettings{Model: model, Enabled: model != ""}
 		}
 	} else if err != nil {
 		return err
@@ -55,6 +62,9 @@ func (p *FlashRelay) loadSettings(model string) error {
 	}
 	if p.settings.BaseURL == "" {
 		p.settings.BaseURL = p.BaseURL()
+	}
+	if p.settings.Model == "" && !p.settings.Enabled && p.secret == "" {
+		return nil
 	}
 	if !sharedModelID.MatchString(p.settings.Model) {
 		return errors.New("invalid shared model ID")
@@ -65,12 +75,21 @@ func (p *FlashRelay) rowID() string {
 	if p.defaults != nil {
 		return "project-model:" + projectRelayKey(p.ProjectID)
 	}
-	return "shared-model:" + p.ProjectID
+	if p.ProjectID != "" {
+		return "shared-model:" + p.ProjectID
+	}
+	return "platform-shared-model"
 }
 func (p *FlashRelay) Save(project string, uid int64, next SharedModelSettings, replacement string) error {
 	if !p.CanEdit(project, uid) || !sharedModelID.MatchString(next.Model) || next.Model == "default" {
 		return errors.New("invalid shared model settings")
 	}
+	root := p
+	if p.defaults != nil {
+		root = p.defaults
+	}
+	root.projectsMu.Lock()
+	defer root.projectsMu.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.settings.Revision != next.Revision {
@@ -83,6 +102,9 @@ func (p *FlashRelay) Save(project string, uid int64, next SharedModelSettings, r
 	next.Inherited = false
 	next.BaseURL = base
 	next.Revision++
+	if p.defaults == nil {
+		next.Revision = max(next.Revision, time.Now().UnixMicro())
+	}
 	err = p.persist(next, sealed)
 	if err == nil {
 		p.settings = next
@@ -90,6 +112,9 @@ func (p *FlashRelay) Save(project string, uid int64, next SharedModelSettings, r
 		p.secret = key
 		p.sealed = sealed
 		clear(p.tickets)
+		if p.defaults == nil {
+			p.updateProjects()
+		}
 	}
 	return err
 }

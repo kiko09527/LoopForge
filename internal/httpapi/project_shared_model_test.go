@@ -59,3 +59,35 @@ func TestProjectSharedModelSettings(t *testing.T) {
 		t.Fatal("reset did not restore default")
 	}
 }
+
+func TestPlatformSharedModelAdmin(t *testing.T) {
+	h, user := workbenchFixture(t)
+	srv, err := repo.StartFlashRelay(h.repo, "https://gateway.example.org/v1", "mock-secret", "workbench", "base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	handler := sharedModelHandlers{h.deps}
+	call := func(method, body string, sameOrigin bool, want int) {
+		t.Helper()
+		c, rec := workbenchContext(user, method, "/api/platform/shared-model", bytes.NewBufferString(body))
+		if sameOrigin {
+			c.Request.Header.Set("Origin", "https://"+c.Request.Host)
+		}
+		handler.platform(c)
+		if rec.Code != want || strings.Contains(rec.Body.String(), "mock-secret") {
+			t.Fatalf("%s unexpected response %d", method, rec.Code)
+		}
+	}
+	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", "")
+	call("GET", "", true, 403)
+	call("PUT", "{}", true, 403)
+	t.Setenv("AGENTFLOW_PLATFORM_ADMINS", user.LoginName)
+	call("GET", "", true, 200)
+	call("PUT", "{}", false, 403)
+	child := h.repo.FlashRelay.ForProject("workbench", user.ID)
+	call("PUT", `{"model":"new-platform","revision":0,"enabled":true}`, true, 200)
+	if child.Settings().Model != "new-platform" {
+		t.Fatal("project did not inherit the new default")
+	}
+}

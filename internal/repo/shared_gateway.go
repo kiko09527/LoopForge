@@ -37,7 +37,15 @@ func (p *FlashRelay) restoreGateway(raw []byte) error {
 		return nil
 	}
 	p.settings = saved.SharedModelSettings
+	if p.settings.Model == "" && saved.Sealed == "" && !p.settings.Enabled {
+		p.upstream, p.secret, p.sealed = "", "", ""
+		return nil
+	}
 	if saved.Sealed == "" {
+		if p.defaults != nil {
+			p.linkDefaultKey()
+			return nil
+		}
 		if p.settings.BaseURL != "" && p.settings.BaseURL != p.BaseURL() {
 			return errors.New("missing shared gateway credential")
 		}
@@ -69,7 +77,7 @@ func (p *FlashRelay) gateway(next SharedModelSettings, ciphertext string) (base,
 		return "", "", "", invalid
 	}
 	if ciphertext == "" {
-		if base != p.settings.BaseURL {
+		if base != p.settings.BaseURL || p.secret == "" {
 			return "", "", "", invalid
 		}
 		return base, p.secret, p.sealed, nil
