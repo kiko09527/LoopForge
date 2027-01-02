@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -136,7 +137,8 @@ func injectDevServerInterceptWithProfile(html, prefix string, port int, origin, 
 	cookieJSON, _ := json.Marshal(DevServerCookiePrefix(prefix))
 	// Only a managed store preview may opt into the configured test gateway.
 	refresh := ""
-	if origin != "" && port == 8090 && prefix == os.Getenv("LOOPFORGE_DEV_STORE_CSRF_PREFIX") {
+	if origin != "" && port == 8090 && prefix != "" && !strings.Contains(prefix, ",") &&
+		slices.Contains(strings.Split(os.Getenv("LOOPFORGE_DEV_STORE_CSRF_PREFIX"), ","), prefix) {
 		refresh = os.Getenv("LOOPFORGE_DEV_STORE_REFRESH_URL")
 	}
 	refreshJSON, _ := json.Marshal(refresh)

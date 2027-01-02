@@ -126,3 +126,26 @@ func TestDevStoreRefreshScope(t *testing.T) {
 		}
 	}
 }
+
+func TestDevStoreRefreshMultipleRuns(t *testing.T) {
+	target := "https://store-test.example.org/api/refreshToken"
+	t.Setenv("LOOPFORGE_DEV_STORE_REFRESH_URL", target)
+	t.Setenv("LOOPFORGE_DEV_STORE_CSRF_PREFIX", "/devpreview/run-a/8090,/devpreview/run-b/8090")
+	for _, tc := range []struct {
+		run    string
+		port   int
+		origin string
+		want   bool
+	}{
+		{"a", 8090, "https://preview.example.org", true},
+		{"b", 8090, "https://preview.example.org", true},
+		{"b", 8090, "", false},
+		{"b", 8085, "https://preview.example.org", false},
+		{"bb", 8090, "https://preview.example.org", false},
+	} {
+		html := injectDevServerInterceptWithProfile("<head></head>", "/devpreview/run-"+tc.run+"/8090", tc.port, tc.origin, "")
+		if strings.Contains(html, target) != tc.want {
+			t.Fatalf("unexpected refresh scope for %+v", tc)
+		}
+	}
+}

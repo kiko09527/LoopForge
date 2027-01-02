@@ -609,15 +609,18 @@ func (h *devEnvironmentHandlers) lookupPreview(run domain.Run, port int) (devKey
 	return devKey{}, devInstance{}, false
 }
 
-// An additional grant is a single chat:issue pair. Rebinding either side
-// must not transfer that grant to a different workspace.
+// Web grants are exact chat:issue pairs. Never combine a chat from one
+// entry with an issue from another. WeChat retains its single grant.
 func devScopeAllowed(prefix, project, session, issue string) bool {
 	if project == "" {
 		return false
 	}
-	chat, id, ok := strings.Cut(os.Getenv(prefix+"_EXTRA"), ":")
-	if ok && chat != "" && id != "" && chat == session && id == issue {
-		return true
+	extra := os.Getenv(prefix + "_EXTRA")
+	if session != "" && issue != "" && !strings.ContainsAny(session+issue, ",:") {
+		pair := session + ":" + issue
+		if extra == pair || (prefix == "LOOPFORGE_DEV_PROFILE" && slices.Contains(strings.Split(extra, ","), pair)) {
+			return true
+		}
 	}
 	target, chat := os.Getenv(prefix+"_PROJECT"), os.Getenv(prefix+"_CHAT")
 	return (target != "" || chat != "") && (target == "" || target == project) && (chat == "" || chat == session)
