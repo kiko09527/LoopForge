@@ -33,7 +33,7 @@ func TestSharedGatewayRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close()
-	p := s.FlashRelay
+	p := s.FlashRelay.ForProject("sponsor", 7)
 	next := p.Settings()
 	next.BaseURL = "https://example.net/v1"
 	if p.Save("sponsor", 7, next, "") == nil {

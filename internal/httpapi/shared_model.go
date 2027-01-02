@@ -20,29 +20,39 @@ func (h *sharedModelHandlers) settings(c *gin.Context) {
 		return
 	}
 	project := c.Param("id")
+	relay = relay.ForProject(project, user.ID)
+	if relay == nil || project == "" {
+		c.AbortWithStatusJSON(403, gin.H{"error": "请在有访问权限的项目中维护共享模型"})
+		return
+	}
 	edit := relay.CanEdit(project, user.ID)
 	if c.Request.Method != "GET" {
 		if !edit || !botBindingSameOrigin(c) {
-			c.AbortWithStatusJSON(403, gin.H{"error": "仅共享项目创建者可维护"})
+			c.AbortWithStatusJSON(403, gin.H{"error": "仅当前项目 Owner 可维护"})
 			return
 		}
 		var next struct {
 			repo.SharedModelSettings
+			Reset       bool   `json:"reset"`
 			Replacement string `json:"replacement"`
 		}
-		if c.ShouldBindJSON(&next) != nil || !assistantValidEngineModel(next.Model) || next.Model == "default" {
+		if c.ShouldBindJSON(&next) != nil || (!next.Reset && (!assistantValidEngineModel(next.Model) || next.Model == "default")) {
 			c.JSON(400, gin.H{"error": "请输入有效模型 ID"})
 			return
 		}
-		if c.Request.Method == "POST" {
+		if next.Reset {
+			if c.Request.Method != "PUT" || relay.Reset(project, user.ID, next.Revision) != nil {
+				c.JSON(409, gin.H{"error": "无法恢复默认，请刷新后重试"})
+				return
+			}
+		} else if c.Request.Method == "POST" {
 			if !relay.Probe(c.Request.Context(), next.SharedModelSettings, next.Replacement) {
 				c.JSON(400, gin.H{"error": "测试失败，请核对模型 ID、授权和网关状态"})
 				return
 			}
 			c.JSON(200, gin.H{"ok": true})
 			return
-		}
-		if err := relay.Save(project, user.ID, next.SharedModelSettings, next.Replacement); err != nil {
+		} else if err := relay.Save(project, user.ID, next.SharedModelSettings, next.Replacement); err != nil {
 			c.JSON(409, gin.H{"error": "无法保存，请刷新并确认模型 ID 和权限"})
 			return
 		}

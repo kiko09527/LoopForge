@@ -270,7 +270,7 @@ func (h *catalogHandlers) availableExecutorModels(req *http.Request, projectID, 
 			hasCredential = engine.RunnerExecutorAccess(h.repo, user.ID, projectID, runnerID)
 		}
 	}
-	shared := h.repo.FlashRelay.WithFlash(user, runnerID, false)
+	shared := h.repo.FlashRelay.ForProject(projectID, user.ID).WithFlash(user, runnerID, false)
 
 	for _, engine := range append([]string{assistantEngineCodeBuddy}, assistantCLIEngines()...) {
 		id := engine

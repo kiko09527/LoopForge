@@ -32,6 +32,10 @@ func (p *FlashRelay) restoreGateway(raw []byte) error {
 	if err := json.Unmarshal(raw, &saved); err != nil {
 		return err
 	}
+	if p.defaults != nil && saved.Inherited {
+		p.inherit(saved.Revision)
+		return nil
+	}
 	p.settings = saved.SharedModelSettings
 	if saved.Sealed == "" {
 		if p.settings.BaseURL != "" && p.settings.BaseURL != p.BaseURL() {

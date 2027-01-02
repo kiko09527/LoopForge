@@ -58,6 +58,22 @@ import { useArtifactPanelLayout } from "../src/useArtifactPanelLayout.js";
 import { useConversationRuns } from "../src/runs.js";
 
 describe("conversation hooks", () => {
+  test("loads the selected project's shared model and restores the default on exit", async () => {
+    const original = apiMock.getMockImplementation();
+    apiMock.mockImplementation((path, options) => path === "/api/assistant/models?projectId=p1"
+      ? Promise.resolve({models:[{id:"dsh:project-only",name:"project-only",engine:"dsh",shared:true}],
+          engines:[{id:"dsh",configured:true,platformFlash:true}]})
+      : original(path, options));
+    try {
+      const {result} = renderHook(() => useChat());
+      await waitFor(() => expect(result.current.ready).toBe(true));
+      await act(() => result.current.selectProject("p1"));
+      await waitFor(() => expect(result.current.sharedFlash?.id ?? result.current.model).toBe("dsh:project-only"));
+      await act(() => result.current.selectProject(""));
+      await waitFor(() => expect(result.current.models.map(m => m.id)).toContain("m1"));
+    } finally { apiMock.mockImplementation(original); }
+  });
+
   test("refreshes environments after returning from sandbox creation", async () => {
     const { result } = renderHook(() => useChat());
     await waitFor(() => expect(result.current.ready).toBe(true));

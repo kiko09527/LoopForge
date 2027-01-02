@@ -114,7 +114,11 @@ func (e *Engine) deploymentAdvice(ctx context.Context, ec domain.TelemetryContex
 	}
 	brief := strings.Join([]string{agent.Prompt, content, c.Prompt, string(results)}, "\n")
 	if content != "" && len(brief) <= 64000 {
-		if advice := e.repo.FlashRelay.DeploymentAdvice(ctx, ec.ResponsibleUserID, brief); advice != "" {
+		relay := e.repo.FlashRelay.ForProject(ec.ProjectID, ec.ResponsibleUserID)
+		if relay == nil {
+			return fallback
+		}
+		if advice := relay.DeploymentAdvice(ctx, ec.ResponsibleUserID, brief); advice != "" {
 			return "AI 建议（仅依据流水线状态）\n\n" + advice
 		}
 	}

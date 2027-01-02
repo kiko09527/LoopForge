@@ -16,10 +16,11 @@ import (
 
 // SharedModelSettings never contains key material.
 type SharedModelSettings struct {
-	BaseURL  string `json:"baseUrl"`
-	Model    string `json:"model"`
-	Enabled  bool   `json:"enabled"`
-	Revision int64  `json:"revision"`
+	BaseURL   string `json:"baseUrl"`
+	Model     string `json:"model"`
+	Enabled   bool   `json:"enabled"`
+	Revision  int64  `json:"revision"`
+	Inherited bool   `json:"inherited"`
 }
 
 var sharedModelID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$`)
@@ -31,17 +32,22 @@ func (p *FlashRelay) Settings() SharedModelSettings {
 }
 func (p *FlashRelay) BaseURL() string { return strings.TrimSuffix(p.upstream, "/chat/completions") }
 func (p *FlashRelay) CanEdit(project string, uid int64) bool {
-	if project != p.ProjectID || uid <= 0 {
+	if p.defaults == nil || project != p.ProjectID || uid <= 0 {
 		return false
 	}
 	v, ok := p.store.Project(project)
 	return ok && v.ArchivedAt == nil && v.OwnerID == uid && p.allowed(uid)
 }
 func (p *FlashRelay) loadSettings(model string) error {
+	if p.defaults != nil {
+		p.inherit(0)
+	}
 	var row platformSettingsRow
 	err := p.store.PlatformSettingsRepo.DB.Where("id = ?", p.rowID()).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		p.settings = SharedModelSettings{Model: model, Enabled: true}
+		if p.defaults == nil {
+			p.settings = SharedModelSettings{Model: model, Enabled: true}
+		}
 	} else if err != nil {
 		return err
 	} else if err = p.restoreGateway(row.Payload); err != nil {
@@ -55,9 +61,14 @@ func (p *FlashRelay) loadSettings(model string) error {
 	}
 	return nil
 }
-func (p *FlashRelay) rowID() string { return "shared-model:" + p.ProjectID }
+func (p *FlashRelay) rowID() string {
+	if p.defaults != nil {
+		return "project-model:" + projectRelayKey(p.ProjectID)
+	}
+	return "shared-model:" + p.ProjectID
+}
 func (p *FlashRelay) Save(project string, uid int64, next SharedModelSettings, replacement string) error {
-	if !p.CanEdit(project, uid) || !sharedModelID.MatchString(next.Model) {
+	if !p.CanEdit(project, uid) || !sharedModelID.MatchString(next.Model) || next.Model == "default" {
 		return errors.New("invalid shared model settings")
 	}
 	p.mu.Lock()
@@ -69,15 +80,10 @@ func (p *FlashRelay) Save(project string, uid int64, next SharedModelSettings, r
 	if err != nil {
 		return err
 	}
+	next.Inherited = false
 	next.BaseURL = base
 	next.Revision++
-	payload, err := json.Marshal(storedGateway{next, sealed})
-	if err != nil {
-		return err
-	}
-	now := time.Now().UTC()
-	row := platformSettingsRow{ID: p.rowID(), Payload: payload, Updated: &now}
-	err = p.store.PlatformSettingsRepo.DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"payload", "updated_at"})}).Create(&row).Error
+	err = p.persist(next, sealed)
 	if err == nil {
 		p.settings = next
 		p.upstream = base + "/chat/completions"
@@ -86,6 +92,15 @@ func (p *FlashRelay) Save(project string, uid int64, next SharedModelSettings, r
 		clear(p.tickets)
 	}
 	return err
+}
+func (p *FlashRelay) persist(next SharedModelSettings, sealed string) error {
+	payload, err := json.Marshal(storedGateway{next, sealed})
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	row := platformSettingsRow{ID: p.rowID(), Payload: payload, Updated: &now}
+	return p.store.PlatformSettingsRepo.DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoUpdates: clause.AssignmentColumns([]string{"payload", "updated_at"})}).Create(&row).Error
 }
 func (p *FlashRelay) Probe(ctx context.Context, next SharedModelSettings, replacement string) bool {
 	p.mu.Lock()

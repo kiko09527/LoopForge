@@ -277,7 +277,7 @@ function projectAdminFormHTML(d,ctx){
       ${paRow('Workspace ID','TAPD 项目 URL 中 /tapd_fe/ 后的数字。',`<input class="pa-input mono" name="tapdWorkspaceId" value="${escapeHTML(d.tapdWorkspaceId||'')}" placeholder="例如 20375341" spellcheck="false">`)}
       ${paRow('Iteration ID','可选，只导入该迭代内的需求。',`<input class="pa-input mono" name="tapdIterationId" value="${escapeHTML(d.tapdIterationId||'')}" placeholder="留空导入全部" spellcheck="false">`)}
     </div>`):'')+paSection('危险操作','',`<div class="pa-rows">${projectDeleteRow(saved)}${configured?paRow(`清除已保存的 TAPD 配置${configured?' <span class="pa-chip">当前已配置</span>':''}`,'保存项目设置时同时清空 Workspace 与 Iteration，已导入的需求不受影响。',`<label class="pa-switch-wrap"><input type="checkbox" name="tapdClear" role="switch" ${d.tapdClear?'checked':''} aria-label="清除已保存的 TAPD 配置"><span class="pa-switch danger"></span></label>`,{attrs:' data-pa-row-inline'}):''}</div>`);
-  const panels={basic,sharedModel:paSection('共享模型','由共享项目创建者维护，所有登录用户均可使用。','<div data-shared-model-panel>加载中…</div>'),repos:paSection('代码仓库','Agent 执行 LOOP 时会克隆这些仓库。仓库保存后立即生效，无需点「保存项目设置」。',`<div data-pa-repo-box>${projectRepoListHTML(repos,saved?.defaultRepositoryId||'')}</div>`,repos.length?'<button type="button" class="button ghost small" data-repo-add>＋ 添加仓库</button>':''),members:projectMembersPanelHTML(d,saved),tapd:tapdPanel};
+  const panels={basic,sharedModel:paSection('共享模型','本项目默认使用平台配置。项目 Owner 可单独设置，修改只影响本项目。','<div data-shared-model-panel>加载中…</div>'),repos:paSection('代码仓库','Agent 执行 LOOP 时会克隆这些仓库。仓库保存后立即生效，无需点「保存项目设置」。',`<div data-pa-repo-box>${projectRepoListHTML(repos,saved?.defaultRepositoryId||'')}</div>`,repos.length?'<button type="button" class="button ghost small" data-repo-add>＋ 添加仓库</button>':''),members:projectMembersPanelHTML(d,saved),tapd:tapdPanel};
   const tab=state.projectAdminTab||'basic';
   return PROJECT_ADMIN_TABS.map(t=>`<section class="pa-panel" data-pa-panel="${t.id}" id="paPanel-${t.id}" role="tabpanel" aria-labelledby="paTab-${t.id}"${t.id===tab?'':' hidden'}>${creating&&t.id!=='basic'?'':panels[t.id]}</section>`).join('')
     +`<div class="pa-savebar-dock"><div class="pa-savebar" data-pa-savebar inert><span class="pa-savebar-tx"><i></i><span data-pa-savebar-text>有未保存的修改</span></span><button type="button" class="button ghost" data-pa-discard>放弃修改</button><button type="submit" class="button primary" data-pa-submit>保存项目设置</button></div></div>`;
@@ -899,46 +899,57 @@ async function loadSharedModelPanel(form,id){
     if(!host.isConnected)return;
     if(!info.configured){host.textContent=lfT('服务器尚未配置共享网关。','No shared gateway configured.');return}
     const {settings,editable}=info;
-    const sponsor=state.data.projects.find(item=>item.id===info.projectId);
-    const creator=escapeHTML(sponsor?.name||info.projectId);
+    const project=state.data.projects.find(item=>item.id===id);
+    const projectName=escapeHTML(project?.name||id);
     const rows=[
-      paRow('维护权限',creator,editable?'项目创建者 · 可编辑':'只读 · 仅共享项目创建者可编辑'),
-      paRow('共享范围','个人密钥优先','所有已登录用户 · 云端执行'),
+      paRow('配置来源',projectName,'<span data-model-source>'+(settings.inherited?'平台默认':'项目自定义')+'</span>'),
+      paRow('维护权限','当前项目',editable?'项目 Owner · 可编辑':'只读 · 仅本项目 Owner 可编辑'),
+      paRow('共享范围','个人密钥优先','本项目成员 · 云端执行'),
       paRow('执行器','OpenAI Chat Completions','DeepSeek Harness'),
       paRow('网关地址','更换 HTTPS 地址时须同时填写新密钥。',editable?'<input class="pa-input" aria-label="共享网关地址" data-gateway maxlength="512" autocomplete="off">':escapeHTML(info.baseUrl)),
       paRow('API Key','留空保留原密钥。更换后不再显示原文。',editable?'<input type="password" class="pa-input" aria-label="更换共享 API Key" placeholder="已配置 · 输入新密钥可更换" data-replacement maxlength="4096" autocomplete="new-password">':'已配置'),
-      paRow('模型 ID','保存后用于所有共享调用。',editable?'<input class="pa-input" aria-label="共享模型 ID" data-shared-id maxlength="128" autocomplete="off">':escapeHTML(settings.model)),
-      paRow('共享状态','停用会阻止后续共享请求。',editable?'<label><input type="checkbox" data-shared-enabled> 启用共享</label>':settings.enabled?'已启用':'已停用')
+      paRow('模型 ID','仅用于本项目的共享调用。',editable?'<input class="pa-input" aria-label="共享模型 ID" data-shared-id maxlength="128" autocomplete="off">':escapeHTML(settings.model)),
+      paRow('共享状态','停用后，本项目不会回退到默认模型。',editable?'<label><input type="checkbox" data-shared-enabled> 启用共享</label>':settings.enabled?'已启用':'已停用')
     ];
     host.innerHTML='<div class="pa-rows">'+rows.join('')+'</div>';
     if(!editable)return;
-    host.insertAdjacentHTML('beforeend','<div class="platform-shared-key-footer"><span role="status" class="platform-add-hint">测试会向网关发送一条简短请求。</span><div class="platform-shared-key-actions"><button type="button" class="button ghost" data-probe>测试连接</button><button type="button" class="button primary" data-save>保存共享设置</button></div></div>');
+    host.insertAdjacentHTML('beforeend','<div class="platform-shared-key-footer"><span role="status" class="platform-add-hint">测试会向网关发送一条简短请求。</span><div class="platform-shared-key-actions"><button type="button" class="button ghost" data-reset-model>恢复平台默认</button><button type="button" class="button ghost" data-probe>测试连接</button><button type="button" class="button primary" data-save>保存共享设置</button></div></div>');
     const input=host.querySelector('[data-shared-id]'),toggle=host.querySelector('[data-shared-enabled]'),msg=host.querySelector('[role=status]');
     const gateway=host.querySelector('[data-gateway]'),secret=host.querySelector('[data-replacement]');
+    const reset=host.querySelector('[data-reset-model]');
+    reset.hidden=settings.inherited;
     gateway.value=info.baseUrl;
     input.value=settings.model;toggle.checked=settings.enabled;
     gateway.onkeydown=secret.onkeydown=e=>{if(e.key==='Enter')e.preventDefault()};
     input.onkeydown=e=>{if(e.key==='Enter')e.preventDefault()};
-    async function run(test){
+    async function run(test,restore=false){
       const baseUrl=gateway.value.trim().replace(/\/+$/,'');
       const data={revision:settings.revision,model:input.value.trim(),enabled:toggle.checked,baseUrl};
-      if(!baseUrl.startsWith('https://')){msg.textContent='请填写 HTTPS 网关地址';return}
-      if(baseUrl!==settings.baseUrl&&!secret.value.trim()){msg.textContent='更换网关时需要填写新密钥';return}
-      if(!data.model){msg.textContent='请填写模型 ID';return}
+      if(!restore&&!baseUrl.startsWith('https://')){msg.textContent='请填写 HTTPS 网关地址';return}
+      if(!restore&&baseUrl!==settings.baseUrl&&!secret.value.trim()){msg.textContent='更换网关时需要填写新密钥';return}
+      if(!restore&&!data.model){msg.textContent='请填写模型 ID';return}
       const controls=host.querySelectorAll('button,input');
       controls.forEach(item=>item.disabled=true);
       msg.textContent=test?'正在测试…':'正在保存…';
       try{
-        if(secret.value.trim()){
+        if(!restore&&secret.value.trim()){
           await import('/chatbot/shared-key.js');
           data.replacement=window.sealSharedModelKey(secret.value.trim(),info.publicKey,id,baseUrl,data.revision);
         }
-        const result=await api(path+(test?'/test':''),{method:test?'POST':'PUT',body:JSON.stringify(data)});
-        if(!test){Object.assign(settings,result.settings);input.value=settings.model;gateway.value=settings.baseUrl;secret.value=""}
-        msg.textContent=test?'连接成功 · '+data.model:'已保存，重新打开工作台即可读取最新设置。';
+        const result=await api(path+(test?'/test':''),{method:test?'POST':'PUT',body:JSON.stringify(restore?{reset:true,revision:settings.revision}:data)});
+        if(!test){
+          Object.assign(settings,result.settings);
+          input.value=settings.model;gateway.value=settings.baseUrl;secret.value="";toggle.checked=settings.enabled;
+          reset.hidden=settings.inherited;
+          host.querySelector('[data-model-source]').textContent=settings.inherited?'平台默认':'项目自定义';
+        }
+        msg.textContent=test?'连接成功 · '+data.model:'已更新本项目配置，重新打开工作台即可读取最新设置。';
       }catch(error){msg.textContent=error.message}
       finally{controls.forEach(item=>item.disabled=false)}
     }
+    reset.onclick=async()=>{
+      if(await afConfirm({title:'恢复平台默认',message:'将清除本项目单独保存的网关、密钥、模型和启用状态。其他项目不受影响。',confirmText:'恢复平台默认'}))await run(false,true);
+    };
     host.querySelector('[data-probe]').onclick=()=>run(true);
     host.querySelector('[data-save]').onclick=()=>run(false);
   }catch(error){host.textContent=error.message}
@@ -963,7 +974,7 @@ function projectPermissionPanel(p){
     return `<td><input type="checkbox" aria-label="${name} · ${label}" data-grant="${key}" data-grant-role="${role}" ${checked?'checked':''} ${locked?'disabled':''}></td>`;
   }).join('');
   const rows=[...projectActions,['','管理共享模型']].map(([key,label])=>`<tr><th scope="row">${label}</th>${cells(key,label)}</tr>`).join('');
-  return paSection('权限管理','仅项目 Owner 可修改。成员管理员可审批申请、管理普通成员和只读成员，不能调整自己或维护者。共享模型仅由共享项目 Owner 维护。',
+  return paSection('权限管理','仅项目 Owner 可修改。成员管理员可审批申请、管理普通成员和只读成员，不能调整自己或维护者。共享模型仅由当前项目 Owner 维护。',
     `<div class="pa-grants" data-role-policy><table><thead><tr><th>操作</th>${roles.map(([,name])=>`<th scope="col">${name}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`,
     owner?'<button type="button" class="button primary small" data-save-grants>保存权限</button>':'');
 }

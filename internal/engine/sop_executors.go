@@ -35,7 +35,7 @@ func (e *Engine) sopExecutorAccess(ec domain.TelemetryContext) sopExecutorAccess
 
 func newSOPExecutorAccess(s *repo.Store, ec domain.TelemetryContext) sopExecutorAccess {
 	user, _ := s.User(ec.ResponsibleUserID)
-	user = s.FlashRelay.WithFlash(user, ec.ExecutionRunnerID, false)
+	user = s.FlashRelay.ForProject(ec.ProjectID, user.ID).WithFlash(user, ec.ExecutionRunnerID, false)
 	runner, _ := s.Runner(ec.ExecutionRunnerID)
 	return sopExecutorAccess{
 		user: user, runner: runner, usesRunner: ec.ExecutionRunnerID != "", execution: ec,

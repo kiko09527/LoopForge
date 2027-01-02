@@ -111,6 +111,10 @@ const PROJECT_LIST_TOOLS = new Set([
 const initialProject =
   new URLSearchParams(location.search).get("projectId") || "";
 
+const modelCatalogPath = (id) => id
+  ? `/api/assistant/models?projectId=${encodeURIComponent(id)}`
+  : "/api/assistant/models";
+
 class ComposerModelError extends Error {}
 
 function withSessionTitle(session, source) {
@@ -379,7 +383,7 @@ export function useChat() {
             if (current) setIdentity(auth.user);
           }),
           api("/api/projects"),
-          api("/api/assistant/models"),
+          api(modelCatalogPath(projectRef.current)),
           api("/api/users"),
           api("/api/sandboxes"),
         ]);
@@ -836,7 +840,8 @@ export function useChat() {
       ? `agy-account:${user.id}:${personalMachine.id}` : "";
     const codeBuddy = executor === "codebuddy";
     const runnerCatalog = useLogin && executor !== "agy";
-    const catalogKey = agyAccountKey || (runnerCatalog ? `builtin:${executor}` : executor);
+    const catalogKey = agyAccountKey || (runnerCatalog ? `builtin:${executor}` :
+      executor === "dsh" && projectId ? `dsh-project:${projectId}` : executor);
     const providerCatalog = catalogs[catalogKey];
     const listed = runnerCatalog
       ? runnerModelEntries(personalMachine.loginModels?.[executor], executor)
@@ -906,9 +911,11 @@ export function useChat() {
   const loadProviderCatalog = useCallback((key, executor, runnerId) => {
     const existing = catalogRequests.current.get(key);
     if (existing) return existing;
+    const projectQuery = key.startsWith("dsh-project:")
+      ? "&projectId=" + encodeURIComponent(key.slice("dsh-project:".length)) : "";
     const request = runnerId
       ? write(`/api/runners/${encodeURIComponent(runnerId)}/models/probe`, { provider: executor, useSaved: true })
-      : api(`/api/assistant/models?executor=${encodeURIComponent(executor)}${key.startsWith("builtin:") ? "&builtin=1" : ""}`);
+      : api(`/api/assistant/models?executor=${encodeURIComponent(executor)}${key.startsWith("builtin:") ? "&builtin=1" : ""}${projectQuery}`);
     const loading = request
       .then((catalog) => {
         if (catalogRequests.current.get(key) !== loading)
@@ -1073,17 +1080,21 @@ export function useChat() {
       window.removeEventListener("focus", onFocus);
     };
   }, [ready, user?.isGuest, refreshCredentials]);
+  const catalogProject = useRef(projectId);
   useEffect(() => {
-    if (!ready || !modelCatalogRefresh) return;
-    void refreshUser();
+    if (!ready) return;
+    const switched = catalogProject.current !== projectId;
+    if (!switched && !modelCatalogRefresh) return;
+    catalogProject.current = projectId;
+    if (!switched) void refreshUser();
     const request = new AbortController();
     // Cursor discovery can run for up to 30 seconds in the background.
     const deadline = Date.now() + 40000;
     let timer;
     async function refreshModels() {
       try {
-        const catalog = await api("/api/assistant/models", { signal: request.signal });
-        if (request.signal.aborted) return;
+        const catalog = await api(modelCatalogPath(projectId), { signal: request.signal });
+        if (request.signal.aborted || projectRef.current !== projectId || !catalog?.models) return;
         applyModelCatalog(catalog);
         if (!catalog.cursorModelsPending) return;
       } catch (error) {
@@ -1096,7 +1107,7 @@ export function useChat() {
       request.abort();
       clearTimeout(timer);
     };
-  }, [ready, modelCatalogRefresh, refreshUser, applyModelCatalog]);
+  }, [ready, projectId, modelCatalogRefresh, refreshUser, applyModelCatalog]);
   useEffect(() => writeQueues(queues), [queues]);
   useEffect(() => {
     const s = steeringRef.current;

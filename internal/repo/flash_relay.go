@@ -24,6 +24,9 @@ const catalogOnly = "catalog-only"
 // FlashRelay is local to a single server. Only the server relay holds
 // the upstream secret. Runner hosts must use their own credentials.
 type FlashRelay struct {
+	defaults                *FlashRelay
+	projectsMu              sync.Mutex
+	projects                map[string]*FlashRelay
 	keys                    gatewayBox
 	sealed                  string
 	store                   *Store
@@ -59,7 +62,7 @@ func StartFlashRelay(s *Store, base, secret, project, model string) (*http.Serve
 		return nil, err
 	}
 	p.ProjectID = project
-	if len(project) == 0 || len(project) > 51 {
+	if len(project) > 51 {
 		ln.Close()
 		return nil, errors.New("invalid sponsor project")
 	}
@@ -83,7 +86,7 @@ func (p *FlashRelay) allowed(id int64) bool {
 	if !ok || u.Disabled() {
 		return false
 	}
-	return id > 0
+	return id > 0 && p.member(id)
 }
 
 // ForChat resolves an explicit shared selection without changing saved credentials.
@@ -103,14 +106,18 @@ func (p *FlashRelay) WithFlash(u domain.User, runner string, execute bool) domai
 	if p == nil || runner != "" || u.HasExecutorCredential("dsh") || !p.allowed(u.ID) {
 		return u
 	}
-	settings := p.Settings()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	settings := p.settings
 	if !settings.Enabled {
 		return u
 	}
 	key := catalogOnly
 	if execute {
 		key = rand.Text()
-		p.mu.Lock()
+		if p.defaults != nil {
+			key = projectRelayKey(p.ProjectID) + "." + key
+		}
 		now := time.Now()
 		for k, v := range p.tickets {
 			if !now.Before(v.until) {
@@ -118,7 +125,6 @@ func (p *FlashRelay) WithFlash(u domain.User, runner string, execute bool) domai
 			}
 		}
 		p.tickets[key] = grant{u.ID, now.Add(time.Hour)}
-		p.mu.Unlock()
 	}
 	c := make(map[string]domain.AgentCLICredential)
 	maps.Copy(c, u.AgentCLICredentials)
@@ -137,6 +143,16 @@ func (p *FlashRelay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if scope, _, scoped := strings.Cut(key, "."); scoped && p.defaults == nil {
+		p.projectsMu.Lock()
+		child := p.projects[scope]
+		p.projectsMu.Unlock()
+		if child == nil {
+			w.WriteHeader(403)
+			return
+		}
+		p = child
+	}
 	p.mu.Lock()
 	g, ok := p.tickets[key]
 	settings := p.settings

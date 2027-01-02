@@ -252,7 +252,7 @@ func (e *Engine) resolveRunCredentials(run domain.Run) runtime.RunCredentials {
 		credentials.GitBranchProject = run.ExecutionContext.ProjectID
 		credentials.Codex = runtime.ProviderCredential{APIKey: user.CodexAPIKey, BaseURL: user.CodexBaseURL, Models: user.CodexModels}
 		credentials.ClaudeCode = runtime.ProviderCredential{APIKey: user.ClaudeCodeAPIKey, BaseURL: user.ClaudeCodeBaseURL}
-		user = e.repo.FlashRelay.WithFlash(user, run.ExecutionContext.ExecutionRunnerID, true)
+		user = e.repo.FlashRelay.ForProject(run.ExecutionContext.ProjectID, user.ID).WithFlash(user, run.ExecutionContext.ExecutionRunnerID, true)
 		credentials.AgentCLI = runtime.AgentCLIUserCredentials(user)
 	}
 	// Replay only receives the model credentials required to produce output.

@@ -255,7 +255,7 @@ func (h *assistantHandlers) models(c *gin.Context) {
 		if h.repo != nil && c.Query("builtin") != "1" {
 			if current, signedIn := h.requestUser(c.Request, true); signedIn {
 				user, _ = h.repo.User(current.ID)
-				user = h.repo.FlashRelay.WithFlash(user, "", false)
+				user = h.repo.FlashRelay.ForProject(projectID, user.ID).WithFlash(user, "", false)
 			}
 		}
 		models, pending := assistantModelsForEngine(c.Request.Context(), user, engine, false)
@@ -273,7 +273,7 @@ func (h *assistantHandlers) models(c *gin.Context) {
 	user, signedIn := domain.User{}, false
 	if current, ok := h.requestUser(c.Request, true); ok {
 		user, signedIn = h.repo.User(current.ID)
-		user = h.repo.FlashRelay.WithFlash(user, "", false)
+		user = h.repo.FlashRelay.ForProject(projectID, user.ID).WithFlash(user, "", false)
 	}
 	usingSharedKey := signedIn && shared && strings.TrimSpace(user.CodeBuddyAPIKey) == ""
 	if designer && key.SponsorID == user.ID {
@@ -348,7 +348,7 @@ func (h *assistantHandlers) models(c *gin.Context) {
 			}
 		}
 		models, pending := assistantEngineModels(c.Request.Context(), user, runnerLogin)
-		if relay := h.repo.FlashRelay; relay != nil && !designer && c.Query("schedule") != "1" {
+		if relay := h.repo.FlashRelay.ForProject(projectID, user.ID); relay != nil && !designer && c.Query("schedule") != "1" {
 			config := relay.Settings()
 			if config.Enabled {
 				if relay.Shared(user) {
