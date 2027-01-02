@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"regexp"
 	"strconv"
@@ -105,6 +106,30 @@ func (h *browserHandlers) devServerHost() gin.HandlerFunc {
 }
 
 var devPreviewQuery = regexp.MustCompile(`^previewEnv=[A-Za-z0-9][A-Za-z0-9.-]{0,252}$`)
+
+// A bookmarked client route may have no hint. Only configured managed
+// document navigations need it, never module, API or WebSocket requests.
+func devEntryQuery(port int, raw string) string {
+	if port != 8085 && port != 8090 {
+		return raw
+	}
+	env := os.Getenv("LOOPFORGE_DEV_ENV_" + strconv.Itoa(port))
+	if !devPreviewQuery.MatchString("previewEnv=" + env) {
+		return raw
+	}
+	q, err := url.ParseQuery(raw)
+	if err != nil || (len(q["previewEnv"]) == 1 && q.Get("previewEnv") == env) {
+		return raw
+	}
+	if q.Has("previewEnv") {
+		q.Set("previewEnv", env)
+		return q.Encode()
+	}
+	if raw != "" {
+		raw += "&"
+	}
+	return raw + "previewEnv=" + env
+}
 
 // Reload during history shim bootstrap may omit both prefix and Referer.
 // Never guess a workspace or forward arbitrary query parameters to it.
@@ -204,6 +229,13 @@ func (h *browserHandlers) proxyDevServer(c *gin.Context, runID string, port int,
 	}
 	if managed {
 		if r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") {
+			if dest := r.Header.Get("Sec-Fetch-Dest"); dest == "" || dest == "document" || dest == "iframe" {
+				if query := devEntryQuery(port, r.URL.RawQuery); query != r.URL.RawQuery {
+					c.Header("Cache-Control", "no-store")
+					c.Redirect(http.StatusTemporaryRedirect, r.URL.EscapedPath()+"?"+query)
+					return
+				}
+			}
 			if v, valid := h.devEnvs.buildState(run, port); valid {
 				hash := v.Hash
 				if hash == "" || v.Status != "ready" {

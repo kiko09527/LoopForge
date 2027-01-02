@@ -41,6 +41,58 @@
   }
   var profile = displayProfile();
   if (profile) window.__AGENTFLOW_DEV_SERVER__.displayProfile = profile;
+  // Apps on the same host use identical menu and permission keys. Scope
+  // storage by the full workspace path, including port. This prevents key
+  // collisions, not access by hostile same-origin code.
+  function scopeStorage(name) {
+    var storage;
+    try { storage = window[name]; } catch (_) { return; }
+    if (!storage) return;
+    var prefix = "lf:" + root + ":" + (profile ? profile.userId : "guest") + ":";
+    // The platform's recovery page runs outside this storage view.
+    if (name === "sessionStorage") {
+      var hint = new URL(loc.href).searchParams.get("previewEnv");
+      if (hint && /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/.test(hint)) {
+        try { storage.setItem("lf.preview:" + port + ":" + hint, root); } catch (_) {}
+      }
+    }
+    function keys() {
+      var list = [];
+      for (var i = 0; i < storage.length; i++) {
+        var key = storage.key(i);
+        if (key && key.indexOf(prefix) === 0) list.push(key.slice(prefix.length));
+      }
+      return list;
+    }
+    var api = {
+      get length() { return keys().length; },
+      key: function (i) { return keys()[i >>> 0] ?? null; },
+      getItem: function (k) { return storage.getItem(prefix + k); },
+      setItem: function (k, v) { storage.setItem(prefix + k, v); },
+      removeItem: function (k) { storage.removeItem(prefix + k); },
+      clear: function () { keys().forEach(api.removeItem); }
+    };
+    var view = new Proxy(Object.create(null), {
+      get: function (_, k) {
+        if (typeof k !== "string") return undefined;
+        return Object.prototype.hasOwnProperty.call(api, k) ? api[k] : api.getItem(k) ?? undefined;
+      },
+      set: function (_, k, v) { api.setItem(k, v); return true; },
+      deleteProperty: function (_, k) { api.removeItem(k); return true; },
+      has: function (_, k) { return typeof k === "string" && (k in api || api.getItem(k) !== null); },
+      ownKeys: keys,
+      getOwnPropertyDescriptor: function (_, k) {
+        if (typeof k !== "string") return;
+        var value = api.getItem(k);
+        if (value !== null) return { value: value, enumerable: true, configurable: true, writable: true };
+      }
+    });
+    Object.defineProperty(window, name, { configurable: true, value: view });
+  }
+  if (/^\/devpreview\/run-[\w-]+\/(8085|8090)$/.test(root)) {
+    scopeStorage("localStorage");
+    scopeStorage("sessionStorage");
+  }
   var localHosts = { localhost: 1, "127.0.0.1": 1, "0.0.0.0": 1, "[::1]": 1 };
   function inside(path) {
     return path === root || path.indexOf(root + "/") === 0;
@@ -254,7 +306,13 @@
   window.open = function (u) {
     if (arguments.length > 0 && u != null && u !== "") {
       try {
-        arguments[0] = fix(u instanceof URL ? u.href : u);
+        var target = new URL(fix(u instanceof URL ? u.href : u), loc.href);
+        var env = new URL(loc.href).searchParams.get("previewEnv");
+        if (target.origin === loc.origin && inside(target.pathname) && env &&
+            /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/.test(env) && !target.searchParams.has("previewEnv")) {
+          target.search += (target.search ? "&" : "?") + "previewEnv=" + env;
+        }
+        arguments[0] = target.href;
       } catch (e) {}
     }
     return oopenWindow.apply(this, arguments);

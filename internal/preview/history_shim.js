@@ -6,10 +6,12 @@
   if (!root || !h || typeof h.pushState !== "function" || typeof h.replaceState !== "function") return;
   // During SPA bootstrap the address temporarily loses its workspace.
   // Remember it only in this tab, before strip() can run.
+  var hint = "";
   if (/^\/devpreview\/run-[\w-]+\/(8085|8090)$/.test(root)) {
     try {
       var env = new URL(loc.href).searchParams.get("previewEnv");
-      if (env) window.sessionStorage.setItem("lf.preview:" + root.split("/").pop() + ":" + env, root);
+      if (env && /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/.test(env)) hint = env;
+      if (hint) window.sessionStorage.setItem("lf.preview:" + root.split("/").pop() + ":" + env, root);
     } catch (e) { /* Storage disabled. The recovery page offers a manual return. */ }
   }
   var push = h.pushState;
@@ -29,6 +31,17 @@
     } catch (e) {
       return false;
     }
+  }
+  // Both SPAs select their API host from location.href. Keep the entry
+  // hint even during synchronous route listeners, before restore() runs.
+  function withHint(url) {
+    if (!hint || url == null) return url;
+    var u;
+    try { u = new URL(String(url), loc.href); } catch (_) { return url; }
+    if (u.origin !== loc.origin || (u.pathname.indexOf("/devpreview/") === 0 && !inside(u.pathname))) return url;
+    if (u.searchParams.has("previewEnv")) return url;
+    u.search += (u.search ? "&" : "?") + "previewEnv=" + hint;
+    return u.href;
   }
   function strip() {
     if (!inside(loc.pathname)) return;
@@ -57,17 +70,19 @@
   // lacks while unprefixed and noreferrer links never send.
   function leave(u, replacing) {
     restore();
-    var to = root + u.pathname + u.search + u.hash;
+    var to = withHint(root + u.pathname + u.search + u.hash);
     if (replacing) loc.replace(to);
     else loc.assign(to);
   }
   h.pushState = function () {
     restore();
+    if (arguments.length >= 3) arguments[2] = withHint(arguments[2]);
     var out = push.apply(this, arguments);
     if (leaks(arguments)) later();
     return out;
   };
   h.replaceState = function () {
+    if (arguments.length >= 3) arguments[2] = withHint(arguments[2]);
     var out = replace.apply(this, arguments);
     if (booting || leaks(arguments)) later();
     return out;

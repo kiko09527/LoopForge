@@ -548,3 +548,22 @@ func TestDevAdditionalGrant(t *testing.T) {
 	t.Setenv("LOOPFORGE_DEV_PROFILE_ORIGIN", "http://preview.example.org")
 	check("new", "one", false, false)
 }
+
+func TestDevEntryQuery(t *testing.T) {
+	t.Setenv("LOOPFORGE_DEV_ENV_8085", "app-local.example")
+	for raw, want := range map[string]string{
+		"": "previewEnv=app-local.example",
+		"x=1%20a": "x=1%20a&previewEnv=app-local.example",
+		"previewEnv=other": "previewEnv=app-local.example",
+		"previewEnv=other&previewEnv=app-local.example": "previewEnv=app-local.example",
+		"previewEnv=app-local.example&lfLoginReturn=1": "previewEnv=app-local.example&lfLoginReturn=1",
+	} {
+		if got := devEntryQuery(8085, raw); got != want || devEntryQuery(8085, got) != got {
+			t.Errorf("unexpected route query for %q: %q", raw, got)
+		}
+	}
+	t.Setenv("LOOPFORGE_DEV_ENV_8085", "invalid&other=1")
+	if devEntryQuery(8085, "") != "" || devEntryQuery(3000, "x") != "x" {
+		t.Fatal("unexpected environment override")
+	}
+}
